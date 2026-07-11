@@ -354,7 +354,12 @@ app.post('/api/estimates', async (req, res) => {
     }
 
     const markupAmount = (totalLaborCost + totalMaterialCost) * (markup_percentage / 100);
-    const totalAmount = totalLaborCost + totalMaterialCost + markupAmount;
+    const subtotalAmount = totalLaborCost + totalMaterialCost + markupAmount;
+
+    // Calculate GST
+    const gst_percentage = req.body.gst_percentage !== undefined ? req.body.gst_percentage : 5.0;
+    const gstAmount = subtotalAmount * (gst_percentage / 100);
+    const totalAmount = subtotalAmount + gstAmount;
 
     // Determine version control fields
     let versionGroupId = null;
@@ -381,10 +386,11 @@ app.post('/api/estimates', async (req, res) => {
     const result = await db.run(`
       INSERT INTO estimates (
         estimate_number, client_id, title, description, total_amount,
-        labor_cost, material_cost, markup_percentage, valid_until, terms_and_notes,
+        labor_cost, material_cost, markup_percentage, gst_percentage, gst_amount, subtotal_amount,
+        valid_until, terms_and_notes,
         parent_estimate_id, revision_number, version_group_id, is_current_version
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       estimateNumber,
       client_id,
@@ -394,6 +400,9 @@ app.post('/api/estimates', async (req, res) => {
       totalLaborCost,
       totalMaterialCost,
       markup_percentage,
+      gst_percentage,
+      gstAmount,
+      subtotalAmount,
       valid_until || null,
       terms_and_notes || null,
       parent_estimate_id || null,

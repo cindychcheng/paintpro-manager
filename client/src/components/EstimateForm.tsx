@@ -34,7 +34,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
     title: initialData?.title || '',
     description: initialData?.description || '',
     valid_until: initialData?.valid_until || '',
-    markup_percentage: initialData?.markup_percentage || 15,
+    markup_percentage: initialData?.markup_percentage || 0,
     gst_percentage: initialData?.gst_percentage || 5,
     terms_and_notes: initialData?.terms_and_notes || '',
     project_areas: initialData?.project_areas || [{

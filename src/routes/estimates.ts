@@ -179,9 +179,15 @@ router.post('/', asyncHandler(async (req: Request, res: Response<ApiResponse<Est
   let totalLaborCost = 0;
   let totalMaterialCost = 0;
 
+  const fs = require('fs');
+  fs.appendFileSync('/tmp/gst-debug.log', `\n=== New Estimate ===\n`);
+  fs.appendFileSync('/tmp/gst-debug.log', `Project areas: ${JSON.stringify(estimateData.project_areas, null, 2)}\n`);
+
   for (const area of estimateData.project_areas) {
-    const laborCost = (area.labor_hours || 0) * (area.labor_rate || 0);
+    // Use labor_cost if provided directly, otherwise calculate from hours * rate
+    const laborCost = area.labor_cost || ((area.labor_hours || 0) * (area.labor_rate || 0));
     const materialCost = area.material_cost || 0;
+    fs.appendFileSync('/tmp/gst-debug.log', `Area: ${area.area_name}, labor_cost type: ${typeof area.labor_cost}, value: ${area.labor_cost}, calculated: ${laborCost}\n`);
     totalLaborCost += laborCost;
     totalMaterialCost += materialCost;
   }
@@ -193,6 +199,12 @@ router.post('/', asyncHandler(async (req: Request, res: Response<ApiResponse<Est
   const gstPercentage = estimateData.gst_percentage !== undefined ? estimateData.gst_percentage : 5.0;
   const gstAmount = subtotalAmount * (gstPercentage / 100);
   const totalAmount = subtotalAmount + gstAmount;
+
+  fs.appendFileSync('/tmp/gst-debug.log', `Total Labor: ${totalLaborCost}, Total Material: ${totalMaterialCost}\n`);
+  fs.appendFileSync('/tmp/gst-debug.log', `Markup (${estimateData.markup_percentage}%): ${markupAmount}\n`);
+  fs.appendFileSync('/tmp/gst-debug.log', `Subtotal: ${subtotalAmount}\n`);
+  fs.appendFileSync('/tmp/gst-debug.log', `GST (${gstPercentage}%): ${gstAmount}\n`);
+  fs.appendFileSync('/tmp/gst-debug.log', `Total: ${totalAmount}\n`);
 
   // Create estimate
   const result = await db.run(`
