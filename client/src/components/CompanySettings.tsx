@@ -7,6 +7,7 @@ interface CompanySettings {
   company_address: string;
   company_phone: string;
   company_email: string;
+  gst_number?: string;
   logo_url?: string;
 }
 
@@ -20,6 +21,7 @@ const CompanySettings: React.FC<CompanySettingsProps> = ({ onBack }) => {
     company_address: '',
     company_phone: '',
     company_email: '',
+    gst_number: '',
     logo_url: ''
   });
   
@@ -337,6 +339,21 @@ const CompanySettings: React.FC<CompanySettingsProps> = ({ onBack }) => {
                 placeholder="(555) 123-4567"
               />
               {errors.company_phone && <p className="text-red-500 text-sm mt-1">{errors.company_phone}</p>}
+            </div>
+
+            {/* GST Number */}
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                GST/Tax Registration Number
+              </label>
+              <input
+                type="text"
+                value={formData.gst_number || ''}
+                onChange={(e) => handleInputChange('gst_number', e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                placeholder="e.g., 76356 3038 RT0001"
+              />
+              <p className="text-xs text-gray-500 mt-1">This number will appear on estimates and invoices</p>
             </div>
 
             {/* Address */}
