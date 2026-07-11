@@ -48,6 +48,9 @@ export interface Estimate {
   labor_cost: number;
   material_cost: number;
   markup_percentage: number;
+  gst_percentage: number;
+  gst_amount: number;
+  subtotal_amount: number;
   valid_until?: string;
   revision_number: number;
   terms_and_notes?: string;
@@ -74,6 +77,7 @@ export interface CreateEstimateRequest {
   description?: string;
   valid_until?: string;
   markup_percentage?: number;
+  gst_percentage?: number;
   terms_and_notes?: string;
   project_areas: Omit<ProjectArea, 'id'>[];
   parent_estimate_id?: number;
@@ -90,6 +94,9 @@ export interface Invoice {
   status: 'draft' | 'sent' | 'paid' | 'overdue' | 'cancelled' | 'void';
   total_amount: number;
   paid_amount: number;
+  gst_percentage: number;
+  gst_amount: number;
+  subtotal_amount: number;
   due_date?: string;
   payment_terms: string;
   terms_and_notes?: string;
