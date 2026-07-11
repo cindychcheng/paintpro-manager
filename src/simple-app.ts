@@ -2072,7 +2072,7 @@ app.get('/api/company-settings', async (req, res) => {
 
 app.post('/api/company-settings', async (req, res) => {
   try {
-    const { company_name, company_address, company_phone, company_email, logo_url } = req.body;
+    const { company_name, company_address, company_phone, company_email, gst_number, logo_url } = req.body;
 
     // Validation
     if (!company_name || !company_email || !company_phone || !company_address) {
@@ -2080,9 +2080,9 @@ app.post('/api/company-settings', async (req, res) => {
     }
 
     const result = await db.run(`
-      INSERT INTO company_settings (company_name, company_address, company_phone, company_email, logo_url)
-      VALUES (?, ?, ?, ?, ?)
-    `, [company_name, company_address, company_phone, company_email, logo_url || null]);
+      INSERT INTO company_settings (company_name, company_address, company_phone, company_email, gst_number, logo_url)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `, [company_name, company_address, company_phone, company_email, gst_number || null, logo_url || null]);
 
     const newSettings = await db.get('SELECT * FROM company_settings WHERE id = ?', [result.lastID]);
 
@@ -2099,7 +2099,7 @@ app.post('/api/company-settings', async (req, res) => {
 
 app.put('/api/company-settings', async (req, res) => {
   try {
-    const { company_name, company_address, company_phone, company_email, logo_url } = req.body;
+    const { company_name, company_address, company_phone, company_email, gst_number, logo_url } = req.body;
 
     // Validation
     if (!company_name || !company_email || !company_phone || !company_address) {
@@ -2108,14 +2108,14 @@ app.put('/api/company-settings', async (req, res) => {
 
     // Get existing settings
     const existingSettings = await db.get('SELECT * FROM company_settings ORDER BY id DESC LIMIT 1');
-    
+
     if (existingSettings) {
       // Update existing settings
       await db.run(`
-        UPDATE company_settings 
-        SET company_name = ?, company_address = ?, company_phone = ?, company_email = ?, logo_url = ?, updated_at = CURRENT_TIMESTAMP
+        UPDATE company_settings
+        SET company_name = ?, company_address = ?, company_phone = ?, company_email = ?, gst_number = ?, logo_url = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-      `, [company_name, company_address, company_phone, company_email, logo_url || null, existingSettings.id]);
+      `, [company_name, company_address, company_phone, company_email, gst_number || null, logo_url || null, existingSettings.id]);
 
       const updatedSettings = await db.get('SELECT * FROM company_settings WHERE id = ?', [existingSettings.id]);
       
