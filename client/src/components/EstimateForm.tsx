@@ -35,6 +35,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
     description: initialData?.description || '',
     valid_until: initialData?.valid_until || '',
     markup_percentage: initialData?.markup_percentage || 15,
+    gst_percentage: initialData?.gst_percentage || 5,
     terms_and_notes: initialData?.terms_and_notes || '',
     project_areas: initialData?.project_areas || [{
       area_name: '',
@@ -112,9 +113,13 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
       totalMaterial += area.material_cost || 0;
     });
 
-    const total = totalLabor + totalMaterial;
+    const subtotal = totalLabor + totalMaterial;
+    const markupAmount = subtotal * ((formData.markup_percentage || 0) / 100);
+    const subtotalWithMarkup = subtotal + markupAmount;
+    const gstAmount = subtotalWithMarkup * ((formData.gst_percentage || 0) / 100);
+    const total = subtotalWithMarkup + gstAmount;
 
-    return { totalLabor, totalMaterial, total };
+    return { totalLabor, totalMaterial, subtotal: subtotalWithMarkup, gstAmount, total };
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -149,7 +154,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
     }
   };
 
-  const { totalLabor, totalMaterial, total } = calculateTotals();
+  const { totalLabor, totalMaterial, subtotal, gstAmount, total } = calculateTotals();
 
   return (
     <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6 px-4 sm:px-0">
@@ -447,18 +452,65 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
         {/* Cost Summary */}
         <div className="bg-white rounded-lg shadow p-6">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">Cost Summary</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-gray-50 p-4 rounded-lg">
-              <div className="text-sm text-gray-600">Labor Cost</div>
-              <div className="text-xl font-bold text-gray-900">${totalLabor.toFixed(2)}</div>
+          <div className="space-y-4">
+            {/* Labor and Material Costs */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <div className="text-sm text-gray-600">Labor Cost</div>
+                <div className="text-xl font-bold text-gray-900">${totalLabor.toFixed(2)}</div>
+              </div>
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <div className="text-sm text-gray-600">Material Cost</div>
+                <div className="text-xl font-bold text-gray-900">${totalMaterial.toFixed(2)}</div>
+              </div>
             </div>
-            <div className="bg-gray-50 p-4 rounded-lg">
-              <div className="text-sm text-gray-600">Material Cost</div>
-              <div className="text-xl font-bold text-gray-900">${totalMaterial.toFixed(2)}</div>
+
+            {/* Markup and GST Settings */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Markup Percentage
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  value={formData.markup_percentage}
+                  onChange={(e) => setFormData(prev => ({ ...prev, markup_percentage: parseFloat(e.target.value) || 0 }))}
+                  className="w-full border border-gray-300 rounded-lg px-4 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  GST Percentage
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  value={formData.gst_percentage}
+                  onChange={(e) => setFormData(prev => ({ ...prev, gst_percentage: parseFloat(e.target.value) || 0 }))}
+                  className="w-full border border-gray-300 rounded-lg px-4 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                />
+              </div>
             </div>
-            <div className="bg-blue-50 p-4 rounded-lg border-2 border-blue-200">
-              <div className="text-sm text-blue-600 font-medium">Total Amount</div>
-              <div className="text-2xl font-bold text-blue-900">${total.toFixed(2)}</div>
+
+            {/* Totals Breakdown */}
+            <div className="pt-4 border-t space-y-2">
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-600">Subtotal (with {formData.markup_percentage}% markup):</span>
+                <span className="font-semibold">${subtotal.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-600">GST ({formData.gst_percentage}%):</span>
+                <span className="font-semibold">${gstAmount.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between pt-2 border-t">
+                <span className="text-blue-600 font-semibold">Total Amount:</span>
+                <span className="text-2xl font-bold text-blue-900">${total.toFixed(2)}</span>
+              </div>
             </div>
           </div>
         </div>

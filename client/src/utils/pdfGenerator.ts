@@ -7,6 +7,7 @@ interface PDFOptions {
   companyAddress?: string;
   companyPhone?: string;
   companyEmail?: string;
+  gstNumber?: string;
   logo?: string;
 }
 
@@ -29,6 +30,7 @@ const fetchCompanySettings = async (): Promise<PDFOptions> => {
           companyAddress: result.data.company_address || defaultOptions.companyAddress,
           companyPhone: result.data.company_phone || defaultOptions.companyPhone,
           companyEmail: result.data.company_email || defaultOptions.companyEmail,
+          gstNumber: result.data.gst_number || undefined,
           logo: result.data.logo_url || undefined,
         };
       }
@@ -119,11 +121,20 @@ export const generateEstimatePDF = async (estimate: Estimate, options: PDFOption
     }
   }
   
-  // Phone and Email on separate lines to prevent overlap
+  // Phone, Email, and GST number on separate lines to prevent overlap
   doc.text(`Phone: ${opts.companyPhone || ''}`, headerStartX, yPosition);
   yPosition += 4;
   doc.text(`Email: ${opts.companyEmail || ''}`, headerStartX, yPosition);
-  
+
+  // Add GST number if available
+  if (opts.gstNumber) {
+    yPosition += 4;
+    doc.setFontSize(9);
+    doc.setTextColor(37, 99, 235); // Blue color for GST number
+    doc.text(`GST #: ${opts.gstNumber}`, headerStartX, yPosition);
+    doc.setTextColor(100, 100, 100); // Reset color
+  }
+
   // Estimate number and details - positioned to align with business address area
   const estimateHeaderY = 20;
   const businessAddressY = yPosition - 12; // Move up one line (4 units higher)
@@ -293,10 +304,12 @@ export const generateEstimatePDF = async (estimate: Estimate, options: PDFOption
   const markupMultiplier = 1 + (estimate.markup_percentage / 100);
   const laborWithMarkup = estimate.labor_cost * markupMultiplier;
   const materialWithMarkup = estimate.material_cost * markupMultiplier;
-  
+
   const costData = [
     ['Labor Cost', formatCurrency(laborWithMarkup)],
     ['Material Cost', formatCurrency(materialWithMarkup)],
+    ['Subtotal', formatCurrency(estimate.subtotal_amount || estimate.total_amount)],
+    [`GST (${estimate.gst_percentage || 5}%)`, formatCurrency(estimate.gst_amount || 0)],
     ['Total Amount', formatCurrency(estimate.total_amount)]
   ];
   
@@ -385,11 +398,20 @@ export const generateInvoicePDF = async (invoice: Invoice, options: PDFOptions =
     }
   }
   
-  // Phone and Email on separate lines to prevent overlap
+  // Phone, Email, and GST number on separate lines to prevent overlap
   doc.text(`Phone: ${opts.companyPhone || ''}`, headerStartX, yPosition);
   yPosition += 4;
   doc.text(`Email: ${opts.companyEmail || ''}`, headerStartX, yPosition);
-  
+
+  // Add GST number if available
+  if (opts.gstNumber) {
+    yPosition += 4;
+    doc.setFontSize(9);
+    doc.setTextColor(37, 99, 235); // Blue color for GST number
+    doc.text(`GST #: ${opts.gstNumber}`, headerStartX, yPosition);
+    doc.setTextColor(100, 100, 100); // Reset color
+  }
+
   // Invoice number and details - positioned to align with business address area
   const invoiceHeaderY = 20;
   const businessAddressY = yPosition - 12; // Move up one line (4 units higher)
@@ -556,6 +578,8 @@ export const generateInvoicePDF = async (invoice: Invoice, options: PDFOptions =
   const paymentStartY = afterTableY;
   const outstandingAmount = invoice.total_amount - invoice.paid_amount;
   const paymentData = [
+    ['Subtotal', formatCurrency(invoice.subtotal_amount || invoice.total_amount)],
+    [`GST (${invoice.gst_percentage || 5}%)`, formatCurrency(invoice.gst_amount || 0)],
     ['Total Amount', formatCurrency(invoice.total_amount)],
     ['Amount Paid', formatCurrency(invoice.paid_amount)],
     ['Outstanding Balance', formatCurrency(outstandingAmount)]

@@ -375,18 +375,31 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
             <DollarSign className="text-blue-600" size={20} />
             Cost Breakdown
           </h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-blue-50 p-4 rounded-lg">
-              <span className="text-sm font-medium text-gray-500">Labor Cost</span>
-              <div className="text-xl font-bold text-blue-600">{formatCurrency(estimate.labor_cost)}</div>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-blue-50 p-4 rounded-lg">
+                <span className="text-sm font-medium text-gray-500">Labor Cost</span>
+                <div className="text-xl font-bold text-blue-600">{formatCurrency(estimate.labor_cost)}</div>
+              </div>
+              <div className="bg-blue-50 p-4 rounded-lg">
+                <span className="text-sm font-medium text-gray-500">Material Cost</span>
+                <div className="text-xl font-bold text-blue-600">{formatCurrency(estimate.material_cost)}</div>
+              </div>
             </div>
-            <div className="bg-blue-50 p-4 rounded-lg">
-              <span className="text-sm font-medium text-gray-500">Material Cost</span>
-              <div className="text-xl font-bold text-blue-600">{formatCurrency(estimate.material_cost)}</div>
-            </div>
-            <div className="bg-blue-100 p-4 rounded-lg border-2 border-blue-200">
-              <span className="text-sm font-medium text-gray-500">Total Amount</span>
-              <div className="text-xl font-bold text-blue-700">{formatCurrency(estimate.total_amount)}</div>
+
+            <div className="border-t pt-3 space-y-2">
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-600">Subtotal (with {estimate.markup_percentage}% markup):</span>
+                <span className="font-semibold">{formatCurrency(estimate.subtotal_amount || estimate.total_amount)}</span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-600">GST ({estimate.gst_percentage || 5}%):</span>
+                <span className="font-semibold">{formatCurrency(estimate.gst_amount || 0)}</span>
+              </div>
+              <div className="flex justify-between pt-2 border-t">
+                <span className="text-blue-700 font-semibold">Total Amount:</span>
+                <span className="text-2xl font-bold text-blue-700">{formatCurrency(estimate.total_amount)}</span>
+              </div>
             </div>
           </div>
         </div>

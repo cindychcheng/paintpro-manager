@@ -379,6 +379,9 @@ export class DatabaseManager {
       // Make invoice_number nullable for draft invoices
       await this.performInvoiceNumberNullableMigration();
 
+      // Add GST (Goods and Services Tax) support
+      await this.performGSTMigration();
+
       // Check existing data counts
       try {
         const clientCount = await this.get('SELECT COUNT(*) as count FROM clients');
@@ -1412,6 +1415,113 @@ export class DatabaseManager {
         error: (error as Error).message
       });
       console.error(`❌ Invoice number nullable migration '${migrationName}' failed:`, (error as Error).message);
+      console.log(`🔄 Continuing with existing schema`);
+    }
+  }
+
+  /**
+   * Migration to add GST (Goods and Services Tax) support
+   */
+  private async performGSTMigration(): Promise<void> {
+    const migrationName = 'add_gst_support';
+    console.log(`🔄 Starting GST support migration: ${migrationName}`);
+
+    try {
+      // Check if migration has already been applied
+      const migrationRecord = await this.checkMigrationStatus(migrationName);
+      if (migrationRecord?.status === 'completed') {
+        console.log(`ℹ️ Migration '${migrationName}' already completed - skipping`);
+        return;
+      }
+
+      // Create migration log entry
+      await this.createMigrationLog(migrationName, 'started');
+
+      let addedColumns: string[] = [];
+
+      // Check estimates table schema
+      const estimatesTableInfo = await this.all("PRAGMA table_info(estimates)");
+      const estimatesColumns = estimatesTableInfo.map((col: any) => col.name);
+
+      // Add GST columns to estimates table
+      const estimatesGSTColumns = [
+        { name: 'gst_percentage', type: 'DECIMAL(5,2) DEFAULT 5.00', description: 'GST percentage (default 5%)' },
+        { name: 'gst_amount', type: 'DECIMAL(10,2) DEFAULT 0', description: 'Calculated GST amount' },
+        { name: 'subtotal_amount', type: 'DECIMAL(10,2) DEFAULT 0', description: 'Amount before GST' }
+      ];
+
+      for (const column of estimatesGSTColumns) {
+        if (!estimatesColumns.includes(column.name)) {
+          await this.run(`ALTER TABLE estimates ADD COLUMN ${column.name} ${column.type}`);
+          addedColumns.push(`estimates.${column.name}`);
+          console.log(`✅ Added ${column.name} to estimates table - ${column.description}`);
+        }
+      }
+
+      // Check invoices table schema
+      const invoicesTableInfo = await this.all("PRAGMA table_info(invoices)");
+      const invoicesColumns = invoicesTableInfo.map((col: any) => col.name);
+
+      // Add GST columns to invoices table
+      const invoicesGSTColumns = [
+        { name: 'gst_percentage', type: 'DECIMAL(5,2) DEFAULT 5.00', description: 'GST percentage (default 5%)' },
+        { name: 'gst_amount', type: 'DECIMAL(10,2) DEFAULT 0', description: 'Calculated GST amount' },
+        { name: 'subtotal_amount', type: 'DECIMAL(10,2) DEFAULT 0', description: 'Amount before GST' }
+      ];
+
+      for (const column of invoicesGSTColumns) {
+        if (!invoicesColumns.includes(column.name)) {
+          await this.run(`ALTER TABLE invoices ADD COLUMN ${column.name} ${column.type}`);
+          addedColumns.push(`invoices.${column.name}`);
+          console.log(`✅ Added ${column.name} to invoices table - ${column.description}`);
+        }
+      }
+
+      // Check company_settings table schema
+      const companyTableInfo = await this.all("PRAGMA table_info(company_settings)");
+      const companyColumns = companyTableInfo.map((col: any) => col.name);
+
+      // Add GST number to company_settings table
+      if (!companyColumns.includes('gst_number')) {
+        await this.run('ALTER TABLE company_settings ADD COLUMN gst_number TEXT');
+        addedColumns.push('company_settings.gst_number');
+        console.log('✅ Added gst_number to company_settings table - Business GST registration number');
+      }
+
+      // Update existing records to populate subtotal_amount from total_amount
+      // (Assuming existing records don't have GST included)
+      await this.run(`
+        UPDATE estimates
+        SET subtotal_amount = total_amount,
+            gst_amount = ROUND(total_amount * (gst_percentage / 100), 2)
+        WHERE subtotal_amount = 0 OR subtotal_amount IS NULL
+      `);
+
+      await this.run(`
+        UPDATE invoices
+        SET subtotal_amount = total_amount,
+            gst_amount = ROUND(total_amount * (gst_percentage / 100), 2)
+        WHERE subtotal_amount = 0 OR subtotal_amount IS NULL
+      `);
+
+      console.log('✅ Migrated existing records: subtotal_amount = total_amount (GST not previously included)');
+
+      // Mark migration as completed
+      await this.updateMigrationLog(migrationName, 'completed', {
+        addedColumns,
+        note: 'GST support added with default 5% rate. Existing records migrated with subtotal = total.'
+      });
+
+      console.log(`✅ GST support migration '${migrationName}' completed successfully`);
+      if (addedColumns.length > 0) {
+        console.log(`   📋 Added columns: ${addedColumns.join(', ')}`);
+      }
+
+    } catch (error) {
+      await this.updateMigrationLog(migrationName, 'failed', {
+        error: (error as Error).message
+      });
+      console.error(`❌ GST support migration '${migrationName}' failed:`, (error as Error).message);
       console.log(`🔄 Continuing with existing schema`);
     }
   }

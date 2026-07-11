@@ -1285,9 +1285,10 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
     const result = await db.run(`
       INSERT INTO invoices (
         invoice_number, estimate_id, client_id, title, description,
-        total_amount, due_date, payment_terms, terms_and_notes, status
+        total_amount, subtotal_amount, gst_percentage, gst_amount,
+        due_date, payment_terms, terms_and_notes, status
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       null, // No invoice number for draft
       estimate.id,
@@ -1295,6 +1296,9 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
       estimate.title,
       estimate.description,
       estimate.total_amount,
+      estimate.subtotal_amount || estimate.total_amount, // Use subtotal if available
+      estimate.gst_percentage || 5.0,
+      estimate.gst_amount || 0,
       due_date || null,
       payment_terms,
       estimate.terms_and_notes || null,

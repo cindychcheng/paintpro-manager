@@ -187,15 +187,21 @@ router.post('/', asyncHandler(async (req: Request, res: Response<ApiResponse<Est
   }
 
   const markupAmount = (totalLaborCost + totalMaterialCost) * ((estimateData.markup_percentage || 0) / 100);
-  const totalAmount = totalLaborCost + totalMaterialCost + markupAmount;
+  const subtotalAmount = totalLaborCost + totalMaterialCost + markupAmount;
+
+  // Calculate GST
+  const gstPercentage = estimateData.gst_percentage !== undefined ? estimateData.gst_percentage : 5.0;
+  const gstAmount = subtotalAmount * (gstPercentage / 100);
+  const totalAmount = subtotalAmount + gstAmount;
 
   // Create estimate
   const result = await db.run(`
     INSERT INTO estimates (
-      estimate_number, client_id, title, description, total_amount, 
-      labor_cost, material_cost, markup_percentage, valid_until
+      estimate_number, client_id, title, description, total_amount,
+      labor_cost, material_cost, markup_percentage, gst_percentage,
+      gst_amount, subtotal_amount, valid_until
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     estimateNumber,
     estimateData.client_id,
@@ -205,6 +211,9 @@ router.post('/', asyncHandler(async (req: Request, res: Response<ApiResponse<Est
     totalLaborCost,
     totalMaterialCost,
     estimateData.markup_percentage || 0,
+    gstPercentage,
+    gstAmount,
+    subtotalAmount,
     estimateData.valid_until || null
   ]);
 
