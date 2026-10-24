@@ -39,6 +39,8 @@ beforeEach(async () => {
       created_at DATETIME, updated_at DATETIME);
     CREATE TABLE project_areas (id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER, invoice_id INTEGER,
       labor_hours DECIMAL, labor_rate DECIMAL, labor_cost DECIMAL(10,2), material_cost DECIMAL(10,2));
+    CREATE TABLE payments (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, amount DECIMAL(10,2) NOT NULL,
+      payment_date DATE NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE invoice_change_log (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, change_type TEXT NOT NULL,
       field_name TEXT, old_value TEXT, new_value TEXT, change_description TEXT, changed_at DATETIME DEFAULT CURRENT_TIMESTAMP);
 
@@ -67,6 +69,11 @@ beforeEach(async () => {
     INSERT INTO invoices VALUES (6, 'INV-1018', NULL, 'sent', 2000, 0, 5, 0, 0, '2026-07-12 09:00:00', NULL);
     INSERT INTO project_areas (invoice_id, labor_cost, material_cost) VALUES (6, 1500, 500);
 
+    -- Undated invoices (no created_at), placed by their pre-GST source estimate and payments
+    INSERT INTO invoices VALUES (7, 'INV-0997', 1, 'paid', 499.997, 500, 5, 0, 499.997, NULL, NULL);
+    INSERT INTO payments (invoice_id, amount, payment_date) VALUES (7, 500, '2025-10-05');
+    INSERT INTO invoices VALUES (8, 'INV-0998', 1, 'void', 594, 0, 5, 0, 594, NULL, NULL);
+
     -- Invoice whose created_at was edited from pre-GST to post-GST
     INSERT INTO invoices VALUES (5, 'INV-1002', NULL, 'sent', 500, 0, 5, 25, 500, '2026-08-05 00:00:00', NULL);
     INSERT INTO invoice_change_log (invoice_id, change_type, field_name, old_value, new_value)
@@ -90,7 +97,7 @@ test('dry run classifies pre-GST, in-between and pre-calc-fix documents without 
   const report = await runGstCorrection({ dbPath });
 
   assert.equal(report.cutoff, CUTOFF);
-  assert.deepEqual(ids(report.preGst), ['estimates:1', 'estimates:2', 'invoices:1', 'invoices:5']);
+  assert.deepEqual(ids(report.preGst), ['estimates:1', 'estimates:2', 'invoices:1', 'invoices:5', 'invoices:7', 'invoices:8']);
   assert.deepEqual(ids(report.inBetween), ['invoices:2']);
   assert.deepEqual(ids(report.preCalcFix), ['estimates:3', 'invoices:6']);
 
@@ -118,9 +125,18 @@ test('dry run classifies pre-GST, in-between and pre-calc-fix documents without 
   const edited = report.preGst.find((p) => p.table === 'invoices' && p.id === 5)!;
   assert.equal(edited.original_created_at, '2025-11-01 09:00:00');
 
+  // Undated invoices are labelled with the dates used to place them; created_at stays empty
+  const undated = report.preGst.find((p) => p.table === 'invoices' && p.id === 7)!;
+  assert.equal(undated.created_at, null);
+  assert.equal(undated.inferred_date, 'source estimate 2025-10-01 10:00:00, payments 2025-10-05');
+  assert.equal(undated.rounded_from, 499.997);
+  assert.deepEqual(undated.proposed, { subtotal_amount: 500, gst_percentage: 0, gst_amount: 0, total_amount: 500 });
+  assert.equal(report.preGst.find((p) => p.table === 'invoices' && p.id === 8)!.inferred_date,
+    'source estimate 2025-10-01 10:00:00, payments none');
+
   assert.deepEqual(report.markupReview.estimates.map((e) => e.id), [1, 2]);
   const flagged = Object.fromEntries(report.markupReview.invoices.map((i) => [i.id, i.reasons]));
-  assert.deepEqual(Object.keys(flagged).map(Number), [1, 2, 4, 5]);
+  assert.deepEqual(Object.keys(flagged).map(Number), [1, 2, 4, 5, 7, 8]);
   assert.deepEqual(flagged[1], ['source estimate markup 15%']);
   assert.deepEqual(flagged[4], ['total does not match areas']);
 
@@ -130,7 +146,7 @@ test('dry run classifies pre-GST, in-between and pre-calc-fix documents without 
 
 test('apply zeroes pre-GST documents without changing totals and corrects only selected pre-calc-fix ids', async () => {
   const report = await runGstCorrection({ dbPath, apply: true, invoiceIds: [6], estimateIds: [3] });
-  assert.deepEqual(report.applied, { zeroedEstimates: [1, 2], zeroedInvoices: [1, 5], invoices: [6], estimates: [3] });
+  assert.deepEqual(report.applied, { zeroedEstimates: [1, 2], zeroedInvoices: [1, 5, 7, 8], invoices: [6], estimates: [3] });
 
   const [pre] = await query(dbPath, 'SELECT * FROM invoices WHERE id = 1');
   assert.equal(pre.gst_percentage, 0);
@@ -156,8 +172,48 @@ test('apply zeroes pre-GST documents without changing totals and corrects only s
   assert.equal(inv2.total_amount, 1150, 'unselected in-between rows are left alone');
   assert.equal(inv2.gst_amount, 57.5);
 
+  // A sub-cent pre-GST total is rounded so total, subtotal and payment match, and logged
+  const [rounded] = await query(dbPath, 'SELECT * FROM invoices WHERE id = 7');
+  assert.equal(rounded.total_amount, 500);
+  assert.equal(rounded.subtotal_amount, 500);
+  assert.equal(rounded.gst_percentage, 0);
+  assert.equal(rounded.created_at, null, 'created_at is never edited');
+  const roundLog = await query(dbPath, 'SELECT * FROM invoice_change_log WHERE invoice_id = 7');
+  assert.equal(roundLog.length, 1);
+  assert.equal(roundLog[0].old_value, '499.997');
+  assert.equal(roundLog[0].new_value, '500');
+
+  const [undatedVoid] = await query(dbPath, 'SELECT * FROM invoices WHERE id = 8');
+  assert.equal(undatedVoid.total_amount, 594);
+  assert.equal(undatedVoid.gst_percentage, 0);
+  assert.equal((await query(dbPath, 'SELECT * FROM invoice_change_log WHERE invoice_id = 8')).length, 0);
+
   const runs = await query(dbPath, "SELECT * FROM schema_migrations WHERE migration_name LIKE 'gst_correction_%'");
   assert.equal(runs.length, 1);
+});
+
+test('an undated invoice stops the run unless its source estimate and payments all predate the cutoff', async () => {
+  const cases: [string, RegExp][] = [
+    // Payment after the cutoff disagrees with the pre-GST source estimate
+    [`INSERT INTO invoices VALUES (20, 'INV-0020', 1, 'paid', 100, 100, 5, 0, 100, NULL, NULL);
+      INSERT INTO payments (invoice_id, amount, payment_date) VALUES (20, 100, '2026-08-01');`, /do not all fall before the cutoff/],
+    // A payment on the cutoff day itself does not count as before it
+    [`INSERT INTO invoices VALUES (20, 'INV-0020', 1, 'paid', 100, 100, 5, 0, 100, NULL, NULL);
+      INSERT INTO payments (invoice_id, amount, payment_date) VALUES (20, 100, '2026-07-11');`, /do not all fall before the cutoff/],
+    // Source estimate after the cutoff
+    [`INSERT INTO invoices VALUES (20, 'INV-0020', 3, 'sent', 100, 0, 5, 0, 100, NULL, NULL);`, /do not all fall before the cutoff/],
+    // No source estimate, even with a pre-GST payment
+    [`INSERT INTO invoices VALUES (20, 'INV-0020', NULL, 'paid', 100, 100, 5, 0, 100, NULL, NULL);
+      INSERT INTO payments (invoice_id, amount, payment_date) VALUES (20, 100, '2025-10-05');`, /no source estimate date/]
+  ];
+  for (const [sql, message] of cases) {
+    await exec(dbPath, sql);
+    const before = await snapshot();
+    await assert.rejects(runGstCorrection({ dbPath }), message);
+    await assert.rejects(runGstCorrection({ dbPath, apply: true }), message);
+    assert.deepEqual(await snapshot(), before);
+    await exec(dbPath, 'DELETE FROM payments WHERE invoice_id = 20; DELETE FROM invoices WHERE id = 20;');
+  }
 });
 
 test('apply refuses a paid invoice without --include-paid and changes nothing', async () => {

@@ -11,7 +11,12 @@
  * What it does:
  *   1. Pre-GST documents (created before the add_gst_support migration completed) are
  *      zeroed: gst_percentage = 0, gst_amount = 0, subtotal_amount = total_amount.
- *      Totals are not changed. The dry run flags any whose total is not labor + materials.
+ *      Totals are not changed, except that a total stored with fractions of a cent is
+ *      rounded to cents (logged for invoices). The dry run flags any whose total is not
+ *      labor + materials.
+ *      An invoice with no created_at is placed by its source estimate's date, and only
+ *      counts as pre-GST when that date and every payment date fall before the cutoff.
+ *      Otherwise the run stops. created_at itself is never edited.
  *   2. Post-GST documents whose total does not include their GST are only listed, in two
  *      groups: pre-calc-fix (no GST stored at all) and in-between (everything else).
  *      They are corrected only when their IDs are passed explicitly.
@@ -100,6 +105,8 @@ export interface Proposal {
   status: string;
   created_at: string;
   original_created_at: string | null; // invoices whose created_at was edited
+  inferred_date: string | null; // invoices with no created_at: the dates used to place them
+  rounded_from: number | null; // pre-GST total stored with fractions of a cent
   near_cutoff: boolean;
   current: Amounts;
   proposed: Amounts;
@@ -207,6 +214,15 @@ function signature(row: Row): Proposal['signature'] {
   return 'other';
 }
 
+function isSet(value: unknown): boolean {
+  return value !== null && value !== undefined && value !== '';
+}
+
+/** End of the day for a date-only value, so a payment on the cutoff day does not count as before it. */
+function latestSeconds(date: string): number {
+  return toSeconds(date) + (/^\d{4}-\d{2}-\d{2}$/.test(String(date).trim()) ? 86399 : 0);
+}
+
 function isBusy(error: unknown): boolean {
   const e = error as { code?: string; message?: string };
   return e?.code === 'SQLITE_BUSY' || /SQLITE_BUSY|database is locked/.test(e?.message ?? '');
@@ -264,6 +280,14 @@ export async function runGstCorrection(options: {
       }
     }
 
+    const paymentDates = new Map<number, string[]>();
+    if (tables.includes('payments')) {
+      for (const payment of await db.all('SELECT invoice_id, payment_date FROM payments ORDER BY payment_date')) {
+        if (!isSet(payment.payment_date)) continue;
+        paymentDates.set(payment.invoice_id, [...(paymentDates.get(payment.invoice_id) ?? []), payment.payment_date]);
+      }
+    }
+
     const estimates = await db.all('SELECT * FROM estimates ORDER BY id');
     const invoices = await db.all(`
       SELECT i.*, e.created_at AS source_estimate_created_at, e.markup_percentage AS source_markup
@@ -281,7 +305,26 @@ export async function runGstCorrection(options: {
 
     const classify = (table: 'estimates' | 'invoices', row: Row) => {
       const originalCreatedAt = table === 'invoices' ? originalInvoiceDates.get(row.id) ?? null : null;
-      const createdAt: string = originalCreatedAt ?? row.created_at;
+      const number = table === 'estimates' ? row.estimate_number : row.invoice_number;
+      let createdAt: string = originalCreatedAt ?? row.created_at;
+      let inferredDate: string | null = null;
+      if (!isSet(createdAt)) {
+        if (table === 'estimates') {
+          throw new Error(`Estimate id ${row.id} (${number ?? 'no number'}) has no created_at; cannot place it before or after the cutoff.`);
+        }
+        // Undated invoice: pre-GST only when its source estimate and every payment predate the cutoff
+        const estimateDate: string | null = isSet(row.source_estimate_created_at) ? row.source_estimate_created_at : null;
+        const payments = paymentDates.get(row.id) ?? [];
+        const evidence = `source estimate ${estimateDate ?? 'none'}, payments ${payments.join(', ') || 'none'}`;
+        if (!estimateDate) {
+          throw new Error(`Invoice id ${row.id} (${number ?? 'no number'}) has no created_at and no source estimate date (${evidence}); cannot place it before or after the cutoff.`);
+        }
+        if (toSeconds(estimateDate) >= cutoffSeconds || payments.some((d) => latestSeconds(d) >= cutoffSeconds)) {
+          throw new Error(`Invoice id ${row.id} (${number ?? 'no number'}) has no created_at, and its source estimate and payment dates do not all fall before the cutoff (${evidence}).`);
+        }
+        createdAt = estimateDate;
+        inferredDate = evidence;
+      }
       const createdSeconds = toSeconds(createdAt);
       // Invoices store no markup: their areas carry raw costs and the source estimate's markup applies
       const markup = table === 'estimates' ? resolveRate(row.markup_percentage) : row.source_markup ?? null;
@@ -293,10 +336,11 @@ export async function runGstCorrection(options: {
       const base = {
         table,
         id: row.id,
-        number: table === 'estimates' ? row.estimate_number : row.invoice_number,
+        number,
         status: row.status,
         created_at: row.created_at,
         original_created_at: originalCreatedAt,
+        inferred_date: inferredDate,
         near_cutoff: Math.abs(createdSeconds - cutoffSeconds) <= NEAR_CUTOFF_SECONDS,
         current: current(row),
         markup_percentage: markup == null ? null : Number(markup),
@@ -336,15 +380,18 @@ export async function runGstCorrection(options: {
       }
 
       if (createdSeconds < cutoffSeconds) {
-        // Issued below the small-supplier threshold: no GST, total unchanged
+        // Issued below the small-supplier threshold: no GST, total unchanged (to the cent)
+        const rawTotal = Number(row.total_amount ?? 0);
+        const rounded = Math.abs(rawTotal - base.current.total_amount) > 1e-9;
         const proposed = { subtotal_amount: base.current.total_amount, gst_percentage: 0, gst_amount: 0, total_amount: base.current.total_amount };
         preGst.push({
           ...base,
           group: 'pre-gst',
           proposed,
+          rounded_from: rounded ? rawTotal : null,
           gst_included: false,
           areas_mismatch: !sameMoney(laborMaterial, proposed.subtotal_amount),
-          changes: differs(base.current, proposed)
+          changes: differs(base.current, proposed) || rounded
         });
         return;
       }
@@ -369,6 +416,7 @@ export async function runGstCorrection(options: {
       const proposal: Omit<Proposal, 'group'> = {
         ...base,
         proposed,
+        rounded_from: null,
         gst_included: paid,
         areas_mismatch: !sameMoney(areaTotals.subtotal_amount, proposed.subtotal_amount),
         changes: differs(base.current, proposed)
@@ -402,9 +450,15 @@ export async function runGstCorrection(options: {
     const applied = { zeroedEstimates: [] as number[], zeroedInvoices: [] as number[], invoices: [] as number[], estimates: [] as number[] };
     for (const p of preGst.filter((p) => p.changes)) {
       await db.run(
-        `UPDATE ${p.table} SET subtotal_amount = ?, gst_percentage = 0, gst_amount = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [p.proposed.subtotal_amount, p.id]
+        `UPDATE ${p.table} SET subtotal_amount = ?, gst_percentage = 0, gst_amount = 0, total_amount = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [p.proposed.subtotal_amount, p.proposed.total_amount, p.id]
       );
+      if (p.table === 'invoices' && p.rounded_from !== null && tables.includes('invoice_change_log')) {
+        await db.run(`
+          INSERT INTO invoice_change_log (invoice_id, change_type, field_name, old_value, new_value, change_description)
+          VALUES (?, 'field_update', 'total_amount', ?, ?, ?)
+        `, [p.id, String(p.rounded_from), String(p.proposed.total_amount), 'GST correction: pre-GST total rounded to cents']);
+      }
       (p.table === 'invoices' ? applied.zeroedInvoices : applied.zeroedEstimates).push(p.id);
     }
 
@@ -474,13 +528,15 @@ function formatProposal(p: Proposal): string {
         : `AREAS MISMATCH (areas subtotal ${p.areas_subtotal})`)
       : null,
     p.original_created_at ? `created_at edited (original ${p.original_created_at})` : null,
+    p.inferred_date ? `no created_at; dated by source estimate (${p.inferred_date})` : null,
+    p.rounded_from !== null ? `TOTAL ROUNDED TO CENTS (stored ${p.rounded_from})` : null,
     p.changes ? null : 'no change'
   ].filter(Boolean).join('; ');
 
   const lines = [
     `  ${p.table === 'invoices' ? 'INV' : 'EST'} id=${p.id} ${p.number ?? '(draft, no number)'}  status=${p.status}  created=${p.created_at}`,
     `    markup=${p.markup_percentage ?? 'n/a'}%  subtotal ${c.subtotal_amount} -> ${n.subtotal_amount}  ` +
-      `GST ${c.gst_percentage}% ${c.gst_amount} -> ${n.gst_percentage}% ${n.gst_amount}  total ${c.total_amount} -> ${n.total_amount}`
+      `GST ${c.gst_percentage}% ${c.gst_amount} -> ${n.gst_percentage}% ${n.gst_amount}  total ${p.rounded_from ?? c.total_amount} -> ${n.total_amount}`
   ];
   if (p.table === 'invoices') {
     lines.push(`    paid=${p.paid_amount}  source estimate created=${p.source_estimate_created_at ?? 'n/a'}` +
