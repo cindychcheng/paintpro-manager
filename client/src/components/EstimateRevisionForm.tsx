@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Save, X, AlertTriangle, DollarSign, FileText } from 'lucide-react';
+import { computeTotals, DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
 interface EstimateRevisionFormProps {
   estimateId: number;
@@ -21,7 +22,7 @@ const EstimateRevisionForm: React.FC<EstimateRevisionFormProps> = ({
     revision_type: 'price_adjustment',
     change_summary: '',
     change_reason: '',
-    markup_percentage: currentEstimate.markup_percentage || 15,
+    markup_percentage: currentEstimate.markup_percentage ?? 0,
     terms_and_notes: currentEstimate.terms_and_notes || '',
     project_areas: Array.isArray(currentEstimate.project_areas) ? [...currentEstimate.project_areas] : []
   });
@@ -29,8 +30,27 @@ const EstimateRevisionForm: React.FC<EstimateRevisionFormProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Mirrors the server: a changed hours × rate replaces labor_cost, then the shared formula
+  // applies markup and the estimate's own GST rate
+  const originalAreas: any[] = Array.isArray(currentEstimate.project_areas) ? currentEstimate.project_areas : [];
+  const revisedTotals = computeTotals({
+    areas: formData.project_areas.map((area: any, i: number) => {
+      const original = originalAreas[i] ?? {};
+      const hoursOrRateChanged =
+        Number(area.labor_hours) !== Number(original.labor_hours) || Number(area.labor_rate) !== Number(original.labor_rate);
+      return {
+        ...area,
+        labor_cost: hoursOrRateChanged && area.labor_hours != null && area.labor_rate != null
+          ? area.labor_hours * area.labor_rate
+          : area.labor_cost
+      };
+    }),
+    markupPercentage: formData.markup_percentage ?? 0,
+    gstPercentage: currentEstimate.gst_percentage ?? DEFAULT_GST_PERCENTAGE
+  });
+
   const revisionTypes = [
-    { value: 'price_adjustment', label: 'Price Adjustment', description: 'Modify pricing, markup, or labor costs' },
+    { value: 'price_adjustment', label: 'Price Adjustment', description: 'Modify pricing or labor costs' },
     { value: 'scope_change', label: 'Scope Change', description: 'Add, remove, or modify work areas' },
     { value: 'client_request', label: 'Client Request', description: 'Changes requested by the client' },
     { value: 'correction', label: 'Correction', description: 'Fix errors or clarify details' }
@@ -65,28 +85,16 @@ const EstimateRevisionForm: React.FC<EstimateRevisionFormProps> = ({
 
     setIsSubmitting(true);
     try {
-      // Calculate new totals based on project area changes and markup
-      const newLaborCost = formData.project_areas.reduce((sum, area) => {
-        return sum + (area.labor_hours * area.labor_rate || 0);
-      }, 0);
-      
-      const newMaterialCost = formData.project_areas.reduce((sum, area) => {
-        return sum + (area.material_cost || 0);
-      }, 0);
-      
-      const baseCost = newLaborCost + newMaterialCost;
-      const newMarkupAmount = baseCost * (formData.markup_percentage / 100);
-      const newTotalAmount = baseCost + newMarkupAmount;
-
+      // Totals are informational: the server recomputes them from the saved areas
       const revisionData = {
         revision_type: formData.revision_type,
         change_summary: formData.change_summary,
         created_by: 'user',
         changes: {
           markup_percentage: formData.markup_percentage,
-          labor_cost: newLaborCost,
-          material_cost: newMaterialCost,
-          total_amount: newTotalAmount,
+          labor_cost: revisedTotals.labor_cost,
+          material_cost: revisedTotals.material_cost,
+          total_amount: revisedTotals.total_amount,
           terms_and_notes: formData.terms_and_notes,
           change_reason: formData.change_reason,
           project_areas: formData.project_areas
@@ -113,20 +121,12 @@ const EstimateRevisionForm: React.FC<EstimateRevisionFormProps> = ({
   // Calculate preview of changes
   const currentBaseCost = currentEstimate.labor_cost + currentEstimate.material_cost;
   const currentMarkupAmount = currentBaseCost * (currentEstimate.markup_percentage / 100);
-  const currentTotal = currentBaseCost + currentMarkupAmount;
+  const currentTotal = currentEstimate.total_amount;
   
-  // Calculate new costs based on project area changes
-  const newLaborCost = formData.project_areas.reduce((sum, area) => {
-    return sum + (area.labor_hours * area.labor_rate || 0);
-  }, 0);
-  
-  const newMaterialCost = formData.project_areas.reduce((sum, area) => {
-    return sum + (area.material_cost || 0);
-  }, 0);
-  
-  const newBaseCost = newLaborCost + newMaterialCost;
-  const newMarkupAmount = newBaseCost * (formData.markup_percentage / 100);
-  const newTotal = newBaseCost + newMarkupAmount;
+  const newLaborCost = revisedTotals.labor_cost;
+  const newMaterialCost = revisedTotals.material_cost;
+  const newMarkupAmount = revisedTotals.markup_amount;
+  const newTotal = revisedTotals.total_amount;
   
   const totalChange = newTotal - currentTotal;
   const percentageChange = currentTotal > 0 ? ((totalChange / currentTotal) * 100) : 0;
@@ -222,24 +222,7 @@ const EstimateRevisionForm: React.FC<EstimateRevisionFormProps> = ({
             {errors.change_summary && <p className="text-red-500 text-sm mt-1">{errors.change_summary}</p>}
           </div>
 
-          {/* Markup Percentage */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Markup Percentage (%) *
-            </label>
-            <input
-              type="number"
-              value={formData.markup_percentage}
-              onChange={(e) => setFormData(prev => ({ ...prev, markup_percentage: parseFloat(e.target.value) || 0 }))}
-              className={`w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-purple-500 focus:border-purple-500 ${
-                errors.markup_percentage ? 'border-red-300' : 'border-gray-300'
-              }`}
-              min="0"
-              max="100"
-              step="0.1"
-            />
-            {errors.markup_percentage && <p className="text-red-500 text-sm mt-1">{errors.markup_percentage}</p>}
-          </div>
+          {/* Markup is not edited in a revision: the estimate's stored markup is kept */}
 
           {/* Project Areas - Detailed Cost Editing */}
           <div>
@@ -317,7 +300,7 @@ const EstimateRevisionForm: React.FC<EstimateRevisionFormProps> = ({
             ) : (
               <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-center">
                 <p className="text-yellow-700">No project areas found for this estimate.</p>
-                <p className="text-sm text-yellow-600 mt-1">You can only adjust the markup percentage for this revision.</p>
+                <p className="text-sm text-yellow-600 mt-1">There are no area costs to adjust in this revision.</p>
                 <p className="text-xs text-gray-500 mt-2">
                   Debug: project_areas = {JSON.stringify(currentEstimate.project_areas)}
                 </p>
@@ -346,10 +329,18 @@ const EstimateRevisionForm: React.FC<EstimateRevisionFormProps> = ({
                     <span>Material Cost:</span>
                     <span>{formatCurrency(currentEstimate.material_cost)}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span>Markup ({currentEstimate.markup_percentage}%):</span>
-                    <span>{formatCurrency(currentMarkupAmount)}</span>
-                  </div>
+                  {currentEstimate.markup_percentage !== 0 && (
+                    <div className="flex justify-between">
+                      <span>Markup ({currentEstimate.markup_percentage}%):</span>
+                      <span>{formatCurrency(currentMarkupAmount)}</span>
+                    </div>
+                  )}
+                  {currentEstimate.gst_percentage !== 0 && (
+                    <div className="flex justify-between">
+                      <span>GST ({currentEstimate.gst_percentage ?? DEFAULT_GST_PERCENTAGE}%):</span>
+                      <span>{formatCurrency(currentEstimate.gst_amount ?? 0)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-bold border-t pt-1">
                     <span>Total:</span>
                     <span>{formatCurrency(currentTotal)}</span>
@@ -371,12 +362,18 @@ const EstimateRevisionForm: React.FC<EstimateRevisionFormProps> = ({
                       {formatCurrency(newMaterialCost)}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span>Markup ({formData.markup_percentage}%):</span>
-                    <span className={formData.markup_percentage !== currentEstimate.markup_percentage ? 'font-semibold text-blue-600' : ''}>
-                      {formatCurrency(newMarkupAmount)}
-                    </span>
-                  </div>
+                  {formData.markup_percentage !== 0 && (
+                    <div className="flex justify-between">
+                      <span>Markup ({formData.markup_percentage}%):</span>
+                      <span>{formatCurrency(newMarkupAmount)}</span>
+                    </div>
+                  )}
+                  {revisedTotals.gst_percentage !== 0 && (
+                    <div className="flex justify-between">
+                      <span>GST ({revisedTotals.gst_percentage}%):</span>
+                      <span>{formatCurrency(revisedTotals.gst_amount)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-bold border-t pt-1">
                     <span>Total:</span>
                     <span className={`${totalChange >= 0 ? 'text-green-600' : 'text-red-600'}`}>

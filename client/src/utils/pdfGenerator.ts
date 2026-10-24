@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Estimate, Invoice } from '../services/api';
+import { DEFAULT_GST_PERCENTAGE } from './totals';
 
 interface PDFOptions {
   companyName?: string;
@@ -309,7 +310,10 @@ export const generateEstimatePDF = async (estimate: Estimate, options: PDFOption
     ['Labor Cost', formatCurrency(laborWithMarkup)],
     ['Material Cost', formatCurrency(materialWithMarkup)],
     ['Subtotal', formatCurrency(estimate.subtotal_amount || estimate.total_amount)],
-    [`GST (${estimate.gst_percentage || 5}%)`, formatCurrency(estimate.gst_amount || 0)],
+    // No GST line on documents with a 0% rate (issued before GST registration)
+    ...(estimate.gst_percentage !== 0
+      ? [[`GST (${estimate.gst_percentage ?? DEFAULT_GST_PERCENTAGE}%)`, formatCurrency(estimate.gst_amount ?? 0)]]
+      : []),
     ['Total Amount', formatCurrency(estimate.total_amount)]
   ];
   
@@ -579,7 +583,10 @@ export const generateInvoicePDF = async (invoice: Invoice, options: PDFOptions =
   const outstandingAmount = invoice.total_amount - invoice.paid_amount;
   const paymentData = [
     ['Subtotal', formatCurrency(invoice.subtotal_amount || invoice.total_amount)],
-    [`GST (${invoice.gst_percentage || 5}%)`, formatCurrency(invoice.gst_amount || 0)],
+    // No GST line on documents with a 0% rate (issued before GST registration)
+    ...(invoice.gst_percentage !== 0
+      ? [[`GST (${invoice.gst_percentage ?? DEFAULT_GST_PERCENTAGE}%)`, formatCurrency(invoice.gst_amount ?? 0)]]
+      : []),
     ['Total Amount', formatCurrency(invoice.total_amount)],
     ['Amount Paid', formatCurrency(invoice.paid_amount)],
     ['Outstanding Balance', formatCurrency(outstandingAmount)]

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Save, ArrowLeft, AlertCircle, Edit3, Plus, Trash2 } from 'lucide-react';
 import { Invoice, ProjectArea } from '../services/api';
 import apiService from '../services/api';
+import { computeTotals, DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
 interface InvoiceEditProps {
   invoice: Invoice;
@@ -40,19 +41,12 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
     }).format(amount);
   };
 
-  const calculateTotals = () => {
-    let totalLabor = 0;
-    let totalMaterial = 0;
-
-    formData.project_areas.forEach(area => {
-      totalLabor += area.labor_cost || 0;
-      totalMaterial += area.material_cost || 0;
-    });
-
-    const total = totalLabor + totalMaterial;
-
-    return { totalLabor, totalMaterial, total };
-  };
+  // Same formula the server saves: no markup on invoices, the invoice's own GST rate
+  const calculateTotals = () => computeTotals({
+    areas: formData.project_areas,
+    markupPercentage: 0,
+    gstPercentage: invoice.gst_percentage ?? DEFAULT_GST_PERCENTAGE
+  });
 
   const addProjectArea = () => {
     setFormData(prev => ({
@@ -140,7 +134,7 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
     }
   };
 
-  const { totalLabor, totalMaterial, total } = calculateTotals();
+  const totals = calculateTotals();
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -516,18 +510,24 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
         {/* Cost Summary */}
         <div className="bg-white rounded-lg shadow p-6">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">Cost Summary</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="bg-gray-50 p-4 rounded-lg">
               <div className="text-sm text-gray-600">Labor Cost</div>
-              <div className="text-xl font-bold text-gray-900">{formatCurrency(totalLabor)}</div>
+              <div className="text-xl font-bold text-gray-900">{formatCurrency(totals.labor_cost)}</div>
             </div>
             <div className="bg-gray-50 p-4 rounded-lg">
               <div className="text-sm text-gray-600">Material Cost</div>
-              <div className="text-xl font-bold text-gray-900">{formatCurrency(totalMaterial)}</div>
+              <div className="text-xl font-bold text-gray-900">{formatCurrency(totals.material_cost)}</div>
             </div>
+            {totals.gst_percentage !== 0 && (
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <div className="text-sm text-gray-600">GST ({totals.gst_percentage}%)</div>
+                <div className="text-xl font-bold text-gray-900">{formatCurrency(totals.gst_amount)}</div>
+              </div>
+            )}
             <div className="bg-blue-50 p-4 rounded-lg border-2 border-blue-200">
               <div className="text-sm text-blue-600 font-medium">Total Amount</div>
-              <div className="text-2xl font-bold text-blue-900">{formatCurrency(total)}</div>
+              <div className="text-2xl font-bold text-blue-900">{formatCurrency(totals.total_amount)}</div>
             </div>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Save, ArrowLeft, AlertCircle, Edit3, Plus, Trash2 } from 'lucide-react';
 import { Estimate, ProjectArea } from '../services/api';
+import { computeTotals, DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
 interface EstimateEditProps {
   estimate: Estimate;
@@ -29,6 +30,13 @@ const EstimateEdit: React.FC<EstimateEditProps> = ({ estimate, onSave, onCancel 
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Preview uses the same formula the server saves, with the estimate's own GST rate
+  const totals = computeTotals({
+    areas: formData.project_areas,
+    markupPercentage: formData.markup_percentage ?? 0,
+    gstPercentage: estimate.gst_percentage ?? DEFAULT_GST_PERCENTAGE
+  });
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', {
@@ -228,23 +236,7 @@ const EstimateEdit: React.FC<EstimateEditProps> = ({ estimate, onSave, onCancel 
               />
             </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Markup Percentage (%) *
-              </label>
-              <input
-                type="number"
-                value={formData.markup_percentage}
-                onChange={(e) => setFormData(prev => ({ ...prev, markup_percentage: parseFloat(e.target.value) || 0 }))}
-                className={`w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-                  errors.markup_percentage ? 'border-red-300' : 'border-gray-300'
-                }`}
-                min="0"
-                max="100"
-                step="0.1"
-              />
-              {errors.markup_percentage && <p className="text-red-500 text-sm mt-1">{errors.markup_percentage}</p>}
-            </div>
+            {/* Markup is not edited here: the estimate's stored markup is kept and resubmitted */}
           </div>
         </div>
 
@@ -429,26 +421,30 @@ const EstimateEdit: React.FC<EstimateEditProps> = ({ estimate, onSave, onCancel 
         {/* Cost Summary Display */}
         <div className="bg-white rounded-lg shadow p-6">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">Current Cost Summary</h3>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div className="bg-gray-50 p-4 rounded-lg">
               <div className="text-sm text-gray-600">Labor Cost</div>
-              <div className="text-xl font-bold text-gray-900">{formatCurrency(estimate.labor_cost)}</div>
+              <div className="text-xl font-bold text-gray-900">{formatCurrency(totals.labor_cost)}</div>
             </div>
             <div className="bg-gray-50 p-4 rounded-lg">
               <div className="text-sm text-gray-600">Material Cost</div>
-              <div className="text-xl font-bold text-gray-900">{formatCurrency(estimate.material_cost)}</div>
+              <div className="text-xl font-bold text-gray-900">{formatCurrency(totals.material_cost)}</div>
             </div>
-            <div className="bg-gray-50 p-4 rounded-lg">
-              <div className="text-sm text-gray-600">Markup ({formData.markup_percentage}%)</div>
-              <div className="text-xl font-bold text-gray-900">
-                {formatCurrency((estimate.labor_cost + estimate.material_cost) * (formData.markup_percentage / 100))}
+            {totals.markup_percentage !== 0 && (
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <div className="text-sm text-gray-600">Markup ({formData.markup_percentage}%)</div>
+                <div className="text-xl font-bold text-gray-900">{formatCurrency(totals.markup_amount)}</div>
               </div>
-            </div>
+            )}
+            {totals.gst_percentage !== 0 && (
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <div className="text-sm text-gray-600">GST ({totals.gst_percentage}%)</div>
+                <div className="text-xl font-bold text-gray-900">{formatCurrency(totals.gst_amount)}</div>
+              </div>
+            )}
             <div className="bg-blue-50 p-4 rounded-lg border-2 border-blue-200">
               <div className="text-sm text-blue-600 font-medium">New Total</div>
-              <div className="text-2xl font-bold text-blue-900">
-                {formatCurrency(estimate.labor_cost + estimate.material_cost + ((estimate.labor_cost + estimate.material_cost) * (formData.markup_percentage / 100)))}
-              </div>
+              <div className="text-2xl font-bold text-blue-900">{formatCurrency(totals.total_amount)}</div>
             </div>
           </div>
         </div>

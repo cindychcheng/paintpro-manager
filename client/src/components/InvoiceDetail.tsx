@@ -6,6 +6,7 @@ import InvoiceEdit from './InvoiceEdit';
 import PaymentEditForm from './PaymentEditForm';
 import PaymentForm from './PaymentForm';
 import { Invoice, Payment, RecordPaymentRequest, apiService } from '../services/api';
+import { DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
 interface InvoiceDetailProps {
   invoiceId: number;
@@ -402,6 +403,12 @@ const InvoiceDetail: React.FC<InvoiceDetailProps> = ({ invoiceId, onBack, initia
             <div className="bg-blue-50 p-4 rounded-lg">
               <span className="text-sm font-medium text-gray-500">Total Amount</span>
               <div className="text-xl font-bold text-blue-600">{formatCurrency(invoice.total_amount)}</div>
+              {/* No GST line on documents with a 0% rate (issued before GST registration) */}
+              {invoice.gst_percentage !== 0 && (
+                <div className="text-sm text-gray-600 mt-1">
+                  Includes GST ({invoice.gst_percentage ?? DEFAULT_GST_PERCENTAGE}%): {formatCurrency(invoice.gst_amount ?? 0)}
+                </div>
+              )}
             </div>
             <div className="bg-green-50 p-4 rounded-lg">
               <span className="text-sm font-medium text-gray-500">Amount Paid</span>

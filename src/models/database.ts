@@ -4,6 +4,11 @@ import path from 'path';
 
 // Determine database path with fallback logic for Railway
 function getDatabasePath(): string {
+  // Explicit override (tests use ':memory:')
+  if (process.env.DATABASE_PATH) {
+    return process.env.DATABASE_PATH;
+  }
+
   if (process.env.NODE_ENV === 'production') {
     const fs = require('fs');
     
@@ -52,6 +57,8 @@ const DB_PATH = getDatabasePath();
 
 export class DatabaseManager {
   private db: Database;
+  // Resolves once tables and migrations are in place
+  public ready: Promise<void>;
 
   constructor() {
     console.log(`🗄️ Initializing database at: ${DB_PATH}`);
@@ -117,7 +124,7 @@ export class DatabaseManager {
         console.log('✅ Database connected successfully');
       }
     });
-    this.initializeTables();
+    this.ready = this.initializeTables();
   }
 
   private async initializeTables(): Promise<void> {

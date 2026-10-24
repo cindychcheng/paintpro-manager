@@ -1,0 +1,167 @@
+// Runs against an in-memory database (DATABASE_PATH=:memory:, set by `npm test`).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Server } from 'http';
+import type { AddressInfo } from 'net';
+import app from '../src/simple-app';
+import { db } from '../src/models/database';
+
+let server: Server;
+let baseUrl: string;
+let clientId: number;
+
+async function api(method: string, path: string, body?: unknown): Promise<any> {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const json = await res.json();
+  assert.ok(res.ok, `${method} ${path} failed: ${res.status} ${JSON.stringify(json)}`);
+  return json.data;
+}
+
+const area = (labor_cost: number, material_cost: number) => ({
+  area_name: 'Living room',
+  area_type: 'indoor',
+  labor_cost,
+  material_cost
+});
+
+async function createEstimate(extra: Record<string, unknown> = {}) {
+  return api('POST', '/api/estimates', {
+    client_id: clientId,
+    title: 'Repaint',
+    markup_percentage: 10,
+    project_areas: [area(800, 200)],
+    ...extra
+  });
+}
+
+async function convert(estimateId: number) {
+  await api('PATCH', `/api/estimates/${estimateId}/status`, { status: 'approved' });
+  return api('POST', `/api/estimates/${estimateId}/convert`, {});
+}
+
+before(async () => {
+  assert.equal(process.env.DATABASE_PATH, ':memory:', 'run tests with `npm test`');
+  await db.ready;
+  server = app.listen(0);
+  await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  clientId = (await api('POST', '/api/clients', { name: 'Test Client' })).id;
+});
+
+after(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await db.close();
+});
+
+test('new estimate includes markup and 5% GST in its total', async () => {
+  const estimate = await createEstimate();
+  assert.equal(estimate.subtotal_amount, 1100);
+  assert.equal(estimate.gst_percentage, 5);
+  assert.equal(estimate.gst_amount, 55);
+  assert.equal(estimate.total_amount, 1155);
+});
+
+test('editing estimate areas recomputes markup and GST', async () => {
+  const estimate = await createEstimate();
+  const updated = await api('PATCH', `/api/estimates/${estimate.id}`, {
+    title: 'Repaint',
+    project_areas: [area(1000, 0), area(500, 500)]
+  });
+  // 2000 + 10% markup = 2200, + 5% GST = 110
+  assert.equal(updated.subtotal_amount, 2200);
+  assert.equal(updated.gst_amount, 110);
+  assert.equal(updated.total_amount, 2310);
+});
+
+test('estimate creation rejects a request with no markup', async () => {
+  const res = await fetch(`${baseUrl}/api/estimates`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_id: clientId, title: 'Repaint', project_areas: [area(800, 200)] })
+  });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /markup_percentage/);
+
+  const zero = await createEstimate({ markup_percentage: 0 });
+  assert.equal(zero.markup_percentage, 0);
+  assert.equal(zero.total_amount, 1050);
+});
+
+test('conversion uses the estimate markup; invoice edits carry no markup but keep GST', async () => {
+  const estimate = await createEstimate();
+  const invoice = await convert(estimate.id);
+  assert.equal(invoice.markup_percentage, undefined, 'invoices do not store markup');
+  assert.equal(invoice.total_amount, 1155);
+
+  const updated = await api('PATCH', `/api/invoices/${invoice.id}`, {
+    project_areas: [area(1500, 500)]
+  });
+  // 2000, no markup, + 5% GST = 100
+  assert.equal(updated.subtotal_amount, 2000);
+  assert.equal(updated.gst_amount, 100);
+  assert.equal(updated.total_amount, 2100);
+});
+
+test('converting a 0% estimate produces a 5% invoice with GST in the total', async () => {
+  const estimate = await createEstimate({ gst_percentage: 0 });
+  assert.equal(estimate.gst_percentage, 0);
+  assert.equal(estimate.total_amount, 1100);
+
+  const invoice = await convert(estimate.id);
+  assert.equal(invoice.gst_percentage, 5);
+  assert.equal(invoice.subtotal_amount, 1100);
+  assert.equal(invoice.gst_amount, 55);
+  assert.equal(invoice.total_amount, 1155);
+});
+
+test('a 0% estimate totals to subtotal + markup only, including after edits', async () => {
+  const estimate = await createEstimate({ gst_percentage: 0 });
+  const updated = await api('PATCH', `/api/estimates/${estimate.id}`, {
+    title: 'Repaint',
+    project_areas: [area(1000, 1000)]
+  });
+  assert.equal(updated.gst_percentage, 0);
+  assert.equal(updated.gst_amount, 0);
+  assert.equal(updated.total_amount, 2200);
+});
+
+test('a 0% draft invoice totals to its areas only after edits', async () => {
+  const estimate = await createEstimate();
+  const invoice = await convert(estimate.id);
+  await db.run('UPDATE invoices SET gst_percentage = 0 WHERE id = ?', [invoice.id]);
+
+  const updated = await api('PATCH', `/api/invoices/${invoice.id}`, {
+    project_areas: [area(1000, 1000)]
+  });
+  assert.equal(updated.gst_percentage, 0);
+  assert.equal(updated.gst_amount, 0);
+  assert.equal(updated.total_amount, 2000);
+});
+
+test('a revision recomputes GST and keeps direct labor costs on unchanged areas', async () => {
+  const estimate = await createEstimate();
+  // An edit stores default hours/rate (0 × 45) alongside the direct labor_cost
+  const edited = await api('PATCH', `/api/estimates/${estimate.id}`, {
+    title: 'Repaint',
+    project_areas: [area(800, 200)]
+  });
+  await api('PATCH', `/api/estimates/${estimate.id}/status`, { status: 'sent' });
+
+  await api('POST', `/api/estimates/${estimate.id}/revisions`, {
+    change_summary: 'Raise markup',
+    changes: { markup_percentage: 20, total_amount: 1, project_areas: edited.project_areas }
+  });
+
+  const [stored] = await db.all('SELECT labor_cost FROM project_areas WHERE estimate_id = ?', [estimate.id]);
+  assert.equal(stored.labor_cost, 800);
+
+  const revised = await db.get('SELECT * FROM estimates WHERE id = ?', [estimate.id]);
+  // 1000 + 20% markup = 1200, + 5% GST = 60; client-supplied total is ignored
+  assert.equal(revised.subtotal_amount, 1200);
+  assert.equal(revised.gst_amount, 60);
+  assert.equal(revised.total_amount, 1260);
+});

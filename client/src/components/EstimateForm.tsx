@@ -3,6 +3,7 @@ import { Save, Plus, Trash2, ArrowLeft, AlertCircle } from 'lucide-react';
 import { useClients } from '../hooks/useClients';
 import { useEstimates } from '../hooks/useEstimates';
 import { CreateEstimateRequest } from '../services/api';
+import { computeTotals, DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
 interface ProjectArea {
   id?: number;
@@ -34,8 +35,8 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
     title: initialData?.title || '',
     description: initialData?.description || '',
     valid_until: initialData?.valid_until || '',
-    markup_percentage: initialData?.markup_percentage || 0,
-    gst_percentage: initialData?.gst_percentage || 5,
+    markup_percentage: initialData?.markup_percentage ?? 0,
+    gst_percentage: initialData?.gst_percentage ?? DEFAULT_GST_PERCENTAGE,
     terms_and_notes: initialData?.terms_and_notes || '',
     project_areas: initialData?.project_areas || [{
       area_name: '',
@@ -105,21 +106,19 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
   };
 
   const calculateTotals = () => {
-    let totalLabor = 0;
-    let totalMaterial = 0;
-
-    formData.project_areas.forEach(area => {
-      totalLabor += area.labor_cost || 0;
-      totalMaterial += area.material_cost || 0;
+    const totals = computeTotals({
+      areas: formData.project_areas,
+      markupPercentage: formData.markup_percentage ?? 0,
+      gstPercentage: formData.gst_percentage ?? DEFAULT_GST_PERCENTAGE
     });
 
-    const subtotal = totalLabor + totalMaterial;
-    const markupAmount = subtotal * ((formData.markup_percentage || 0) / 100);
-    const subtotalWithMarkup = subtotal + markupAmount;
-    const gstAmount = subtotalWithMarkup * ((formData.gst_percentage || 0) / 100);
-    const total = subtotalWithMarkup + gstAmount;
-
-    return { totalLabor, totalMaterial, subtotal: subtotalWithMarkup, gstAmount, total };
+    return {
+      totalLabor: totals.labor_cost,
+      totalMaterial: totals.material_cost,
+      subtotal: totals.subtotal_amount,
+      gstAmount: totals.gst_amount,
+      total: totals.total_amount
+    };
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -467,20 +466,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
 
             {/* Markup and GST Settings */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Markup Percentage
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.5"
-                  value={formData.markup_percentage}
-                  onChange={(e) => setFormData(prev => ({ ...prev, markup_percentage: parseFloat(e.target.value) || 0 }))}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                />
-              </div>
+              {/* Markup is not entered here: new estimates use 0, copies keep the source's markup */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   GST Percentage
@@ -500,7 +486,9 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
             {/* Totals Breakdown */}
             <div className="pt-4 border-t space-y-2">
               <div className="flex justify-between text-sm">
-                <span className="text-gray-600">Subtotal (with {formData.markup_percentage}% markup):</span>
+                <span className="text-gray-600">
+                  Subtotal{formData.markup_percentage ? ` (with ${formData.markup_percentage}% markup)` : ''}:
+                </span>
                 <span className="font-semibold">${subtotal.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-sm">

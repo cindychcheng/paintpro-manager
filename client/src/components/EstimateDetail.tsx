@@ -7,6 +7,7 @@ import EstimateForm from './EstimateForm';
 import EstimateVersionHistory from './EstimateVersionHistory';
 import EstimateRevisionForm from './EstimateRevisionForm';
 import { Estimate } from '../services/api';
+import { DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
 interface EstimateDetailProps {
   estimateId: number;
@@ -392,10 +393,12 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
                 <span className="text-gray-600">Subtotal (with {estimate.markup_percentage}% markup):</span>
                 <span className="font-semibold">{formatCurrency(estimate.subtotal_amount || estimate.total_amount)}</span>
               </div>
-              <div className="flex justify-between text-sm">
-                <span className="text-gray-600">GST ({estimate.gst_percentage || 5}%):</span>
-                <span className="font-semibold">{formatCurrency(estimate.gst_amount || 0)}</span>
-              </div>
+              {estimate.gst_percentage !== 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600">GST ({estimate.gst_percentage ?? DEFAULT_GST_PERCENTAGE}%):</span>
+                  <span className="font-semibold">{formatCurrency(estimate.gst_amount ?? 0)}</span>
+                </div>
+              )}
               <div className="flex justify-between pt-2 border-t">
                 <span className="text-blue-700 font-semibold">Total Amount:</span>
                 <span className="text-2xl font-bold text-blue-700">{formatCurrency(estimate.total_amount)}</span>

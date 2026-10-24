@@ -5,6 +5,7 @@ import fs from 'fs';
 import multer from 'multer';
 import { db } from './models/database';
 import { NumberService } from './services/numberService';
+import { computeTotals, resolveRate, areaLaborCost, DEFAULT_GST_PERCENTAGE } from './services/totals';
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '5001', 10);
@@ -323,7 +324,7 @@ app.post('/api/estimates', async (req, res) => {
       title,
       description,
       valid_until,
-      markup_percentage = 15,
+      markup_percentage,
       terms_and_notes,
       project_areas,
       parent_estimate_id,
@@ -338,28 +339,25 @@ app.post('/api/estimates', async (req, res) => {
       });
     }
 
+    // Markup must be sent explicitly (0 for none); a missing value is not defaulted
+    if (markup_percentage === undefined || markup_percentage === null || markup_percentage === ''
+      || !Number.isFinite(Number(markup_percentage))) {
+      return res.status(400).json({
+        success: false,
+        error: 'Missing required field: markup_percentage (send 0 for no markup)'
+      });
+    }
+
     // Generate estimate number
     const estimateNumber = await NumberService.getNextEstimateNumber();
 
-    // Calculate totals
-    let totalLaborCost = 0;
-    let totalMaterialCost = 0;
-
-    for (const area of project_areas) {
-      // Use direct labor cost if provided, otherwise calculate from hours × rate
-      const laborCost = area.labor_cost || ((area.labor_hours || 0) * (area.labor_rate || 0));
-      const materialCost = area.material_cost || 0;
-      totalLaborCost += laborCost;
-      totalMaterialCost += materialCost;
-    }
-
-    const markupAmount = (totalLaborCost + totalMaterialCost) * (markup_percentage / 100);
-    const subtotalAmount = totalLaborCost + totalMaterialCost + markupAmount;
-
-    // Calculate GST
-    const gst_percentage = req.body.gst_percentage !== undefined ? req.body.gst_percentage : 5.0;
-    const gstAmount = subtotalAmount * (gst_percentage / 100);
-    const totalAmount = subtotalAmount + gstAmount;
+    // Calculate totals (subtotal → markup → GST → total)
+    const totals = computeTotals({
+      areas: project_areas,
+      markupPercentage: resolveRate(markup_percentage),
+      gstPercentage: resolveRate(req.body.gst_percentage, DEFAULT_GST_PERCENTAGE)
+    });
+    const totalAmount = totals.total_amount;
 
     // Determine version control fields
     let versionGroupId = null;
@@ -396,13 +394,13 @@ app.post('/api/estimates', async (req, res) => {
       client_id,
       title,
       description || null,
-      totalAmount,
-      totalLaborCost,
-      totalMaterialCost,
-      markup_percentage,
-      gst_percentage,
-      gstAmount,
-      subtotalAmount,
+      totals.total_amount,
+      totals.labor_cost,
+      totals.material_cost,
+      totals.markup_percentage,
+      totals.gst_percentage,
+      totals.gst_amount,
+      totals.subtotal_amount,
       valid_until || null,
       terms_and_notes || null,
       parent_estimate_id || null,
@@ -701,20 +699,8 @@ app.post("/api/estimates/:id/revisions", async (req, res) => {
       values.push(changes.markup_percentage);
     }
     
-    if (changes.total_amount !== undefined) {
-      updates.push("total_amount = ?");
-      values.push(changes.total_amount);
-    }
-    
-    if (changes.labor_cost !== undefined) {
-      updates.push("labor_cost = ?");
-      values.push(changes.labor_cost);
-    }
-    
-    if (changes.material_cost !== undefined) {
-      updates.push("material_cost = ?");
-      values.push(changes.material_cost);
-    }
+    // Totals (labor, material, subtotal, GST, total) are recomputed below from the
+    // stored project areas; client-supplied totals are ignored.
     
     // Always increment revision number
     updates.push("revision_number = revision_number + 1");
@@ -750,12 +736,39 @@ app.post("/api/estimates/:id/revisions", async (req, res) => {
           areaValues.push(newArea.material_cost);
         }
         
+        // Keep labor_cost in step with a revised hours × rate (only when hours or rate changed,
+        // so direct-cost areas carrying default hours/rate keep their labor_cost)
+        const hoursOrRateChanged =
+          (newArea.labor_hours !== undefined && Number(newArea.labor_hours) !== Number(currentArea.labor_hours)) ||
+          (newArea.labor_rate !== undefined && Number(newArea.labor_rate) !== Number(currentArea.labor_rate));
+        if (hoursOrRateChanged && newArea.labor_hours != null && newArea.labor_rate != null) {
+          areaUpdates.push("labor_cost = ?");
+          areaValues.push(Number(newArea.labor_hours) * Number(newArea.labor_rate));
+        }
+        
         if (areaUpdates.length > 0) {
           areaValues.push(currentArea.id);
           await db.run(`UPDATE project_areas SET ${areaUpdates.join(", ")} WHERE id = ?`, areaValues);
         }
       }
     }
+    
+    // Recompute totals from the stored areas, markup and the estimate's own GST rate
+    const revisedEstimate = await db.get("SELECT markup_percentage, gst_percentage FROM estimates WHERE id = ?", [id]);
+    const revisedAreas = await db.all("SELECT * FROM project_areas WHERE estimate_id = ?", [id]);
+    const revisedTotals = computeTotals({
+      areas: revisedAreas,
+      markupPercentage: resolveRate(revisedEstimate.markup_percentage),
+      gstPercentage: resolveRate(revisedEstimate.gst_percentage, DEFAULT_GST_PERCENTAGE)
+    });
+    await db.run(`
+      UPDATE estimates
+      SET labor_cost = ?, material_cost = ?, subtotal_amount = ?, gst_percentage = ?, gst_amount = ?, total_amount = ?
+      WHERE id = ?
+    `, [
+      revisedTotals.labor_cost, revisedTotals.material_cost, revisedTotals.subtotal_amount,
+      revisedTotals.gst_percentage, revisedTotals.gst_amount, revisedTotals.total_amount, id
+    ]);
     
     // Create a simple revision log entry (without constraints)
     const newRevisionNumber = currentEstimate.revision_number + 1;
@@ -766,7 +779,7 @@ app.post("/api/estimates/:id/revisions", async (req, res) => {
       revision_type: req.body.revision_type || 'price_adjustment',
       change_summary: req.body.change_summary || 'Estimate revision',
       previous_total: currentEstimate.total_amount,
-      new_total: changes.total_amount || currentEstimate.total_amount
+      new_total: revisedTotals.total_amount
     });
     
     try {
@@ -784,9 +797,9 @@ app.post("/api/estimates/:id/revisions", async (req, res) => {
         req.body.change_summary || 'Estimate revision',
         JSON.stringify(changes),
         currentEstimate.total_amount,
-        changes.total_amount || currentEstimate.total_amount,
+        revisedTotals.total_amount,
         currentEstimate.markup_percentage,
-        changes.markup_percentage || currentEstimate.markup_percentage
+        changes.markup_percentage ?? currentEstimate.markup_percentage
       ]);
       console.log("REVISION: Log entry created successfully with ID:", logResult.lastID);
       
@@ -1202,18 +1215,8 @@ app.patch('/api/estimates/:id', async (req, res) => {
       // Delete existing project areas for this estimate
       await db.run('DELETE FROM project_areas WHERE estimate_id = ?', [id]);
       
-      // Insert new project areas and calculate totals
-      let totalLaborCost = 0;
-      let totalMaterialCost = 0;
-      
+      // Insert new project areas
       for (const area of project_areas) {
-        // Use direct labor cost if provided, otherwise calculate from hours × rate
-        const laborCost = area.labor_cost || ((area.labor_hours || 0) * (area.labor_rate || 45));
-        const materialCost = area.material_cost || 0;
-        
-        totalLaborCost += laborCost;
-        totalMaterialCost += materialCost;
-        
         await db.run(`
           INSERT INTO project_areas (
             estimate_id, area_name, area_type, surface_type, square_footage, 
@@ -1226,21 +1229,31 @@ app.patch('/api/estimates/:id', async (req, res) => {
           area.square_footage || 0, area.ceiling_height || 8, area.prep_requirements || '',
           area.paint_type || 'Latex', area.paint_brand || 'Benjamin Moore', area.paint_color || '',
           area.finish_type || 'Eggshell', area.number_of_coats || 2, area.labor_hours || 0,
-          area.labor_rate || 45, area.labor_cost || null, area.material_cost || 0, area.notes || ''
+          area.labor_rate || 45, area.labor_cost ?? null, area.material_cost || 0, area.notes || ''
         ]);
       }
-      
-      // Update estimate totals
-      const currentMarkup = markup_percentage !== undefined ? markup_percentage : 
-        (await db.get('SELECT markup_percentage FROM estimates WHERE id = ?', [id]))?.markup_percentage || 0;
-      
-      const totalAmount = totalLaborCost + totalMaterialCost + ((totalLaborCost + totalMaterialCost) * (currentMarkup / 100));
-      
-      await db.run(`
-        UPDATE estimates 
-        SET labor_cost = ?, material_cost = ?, total_amount = ? 
-        WHERE id = ?
-      `, [totalLaborCost, totalMaterialCost, totalAmount, id]);
+    }
+
+    // Recompute totals whenever areas or markup change, using the estimate's own GST rate
+    if ((project_areas && Array.isArray(project_areas)) || markup_percentage !== undefined) {
+      const estimateRates = await db.get('SELECT markup_percentage, gst_percentage FROM estimates WHERE id = ?', [id]);
+      if (estimateRates) {
+        const storedAreas = await db.all('SELECT * FROM project_areas WHERE estimate_id = ?', [id]);
+        const totals = computeTotals({
+          areas: storedAreas,
+          markupPercentage: resolveRate(estimateRates.markup_percentage),
+          gstPercentage: resolveRate(estimateRates.gst_percentage, DEFAULT_GST_PERCENTAGE)
+        });
+
+        await db.run(`
+          UPDATE estimates
+          SET labor_cost = ?, material_cost = ?, subtotal_amount = ?, gst_percentage = ?, gst_amount = ?, total_amount = ?
+          WHERE id = ?
+        `, [
+          totals.labor_cost, totals.material_cost, totals.subtotal_amount,
+          totals.gst_percentage, totals.gst_amount, totals.total_amount, id
+        ]);
+      }
     }
     
     const updatedEstimate = await db.get(`
@@ -1289,6 +1302,16 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Only approved estimates can be converted to invoices' });
     }
 
+    // Invoice totals come from the estimate's areas and stored markup, with the current
+    // default GST rate (not the estimate's rate: a pre-GST estimate invoiced today carries GST).
+    // Invoices do not store markup.
+    const projectAreas = await db.all('SELECT * FROM project_areas WHERE estimate_id = ?', [id]);
+    const totals = computeTotals({
+      areas: projectAreas,
+      markupPercentage: resolveRate(estimate.markup_percentage),
+      gstPercentage: DEFAULT_GST_PERCENTAGE
+    });
+
     // Create invoice as DRAFT (without invoice number)
     // Invoice number will be assigned when status changes to 'sent'
     const result = await db.run(`
@@ -1304,10 +1327,10 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
       estimate.client_id,
       estimate.title,
       estimate.description,
-      estimate.total_amount,
-      estimate.subtotal_amount || estimate.total_amount, // Use subtotal if available
-      estimate.gst_percentage || 5.0,
-      estimate.gst_amount || 0,
+      totals.total_amount,
+      totals.subtotal_amount,
+      totals.gst_percentage,
+      totals.gst_amount,
       due_date || null,
       payment_terms,
       estimate.terms_and_notes || null,
@@ -1316,9 +1339,7 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
 
     const invoiceId = result.id;
 
-    // Copy project areas from estimate to invoice
-    const projectAreas = await db.all('SELECT * FROM project_areas WHERE estimate_id = ?', [id]);
-
+    // Copy project areas from estimate to invoice (labor_cost resolved, since invoice areas have no hours/rate)
     for (const area of projectAreas) {
       await db.run(`
         INSERT INTO project_areas (
@@ -1340,7 +1361,7 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
         area.paint_color,
         area.finish_type,
         area.number_of_coats,
-        area.labor_cost,
+        areaLaborCost(area),
         area.material_cost,
         area.notes
       ]);
@@ -1571,14 +1592,7 @@ app.patch('/api/invoices/:id', async (req, res) => {
       const currentAreaIds = new Set(currentAreas.map(a => a.id));
       const newAreaIds = new Set(project_areas.filter(a => a.id).map(a => a.id));
 
-      // Calculate new total
-      let totalLabor = 0;
-      let totalMaterial = 0;
-
       for (const area of project_areas) {
-        totalLabor += area.labor_cost || 0;
-        totalMaterial += area.material_cost || 0;
-
         if (area.id) {
           // Update existing area
           const currentArea = currentAreas.find(a => a.id === area.id);
@@ -1657,13 +1671,19 @@ app.patch('/api/invoices/:id', async (req, res) => {
         }
       }
 
-      // Update total amount
-      const newTotal = totalLabor + totalMaterial;
-      if (newTotal !== currentInvoice.total_amount) {
-        await logChange('total_amount', currentInvoice.total_amount, newTotal);
-        updates.push('total_amount = ?');
-        values.push(newTotal);
+      // Recompute totals from the stored areas with the invoice's own GST rate (invoices carry no markup)
+      const storedAreas = await db.all('SELECT * FROM project_areas WHERE invoice_id = ?', [id]);
+      const totals = computeTotals({
+        areas: storedAreas,
+        markupPercentage: 0,
+        gstPercentage: resolveRate(currentInvoice.gst_percentage, DEFAULT_GST_PERCENTAGE)
+      });
+
+      if (totals.total_amount !== currentInvoice.total_amount) {
+        await logChange('total_amount', currentInvoice.total_amount, totals.total_amount);
       }
+      updates.push('subtotal_amount = ?', 'gst_amount = ?', 'total_amount = ?');
+      values.push(totals.subtotal_amount, totals.gst_amount, totals.total_amount);
     }
 
     // Apply updates if there are any
@@ -2208,8 +2228,8 @@ process.on('uncaughtException', (error) => {
   process.exit(1);
 });
 
-// Start server
-app.listen(PORT, '0.0.0.0', () => {
+// Start server (skipped when imported, e.g. by tests)
+if (require.main === module) app.listen(PORT, '0.0.0.0', () => {
   console.log(`🎨 PaintPro Manager Server running on port ${PORT}`);
   console.log(`📊 API Health: http://localhost:${PORT}/api/health`);
   console.log(`📋 Estimates: http://localhost:${PORT}/api/estimates`);
