@@ -421,7 +421,7 @@ export class DatabaseManager {
     try {
       // Check if migration has already been applied
       const migrationRecord = await this.checkMigrationStatus(migrationName);
-      if (migrationRecord?.completed) {
+      if (migrationRecord?.status === 'completed') {
         console.log(`ℹ️ Migration '${migrationName}' already completed - skipping`);
         return;
       }
