@@ -106,10 +106,22 @@ test('conversion uses the estimate markup; invoice edits carry no markup but kee
   assert.equal(updated.total_amount, 2100);
 });
 
-test('converting a 0% estimate produces a 5% invoice with GST in the total', async () => {
+test('converting a 0% estimate produces a 0% invoice', async () => {
   const estimate = await createEstimate({ gst_percentage: 0 });
   assert.equal(estimate.gst_percentage, 0);
   assert.equal(estimate.total_amount, 1100);
+
+  const invoice = await convert(estimate.id);
+  assert.equal(invoice.gst_percentage, 0);
+  assert.equal(invoice.subtotal_amount, 1100);
+  assert.equal(invoice.gst_amount, 0);
+  assert.equal(invoice.total_amount, 1100);
+});
+
+test('converting a pre-GST estimate (zeroed by the correction) produces a 5% invoice', async () => {
+  const estimate = await createEstimate({ gst_percentage: 0 });
+  // Place the estimate before the add_gst_support migration completed
+  await db.run("UPDATE estimates SET created_at = '2000-01-01 00:00:00' WHERE id = ?", [estimate.id]);
 
   const invoice = await convert(estimate.id);
   assert.equal(invoice.gst_percentage, 5);
@@ -164,4 +176,91 @@ test('a revision recomputes GST and keeps direct labor costs on unchanged areas'
   assert.equal(revised.subtotal_amount, 1200);
   assert.equal(revised.gst_amount, 60);
   assert.equal(revised.total_amount, 1260);
+});
+
+async function rawPatch(path: string, body: unknown) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return { status: res.status, json: await res.json() };
+}
+
+test('a draft invoice GST rate can be changed from 5% to 0%, with totals recomputed', async () => {
+  const invoice = await convert((await createEstimate()).id);
+  assert.equal(invoice.status, 'draft');
+  assert.equal(invoice.gst_percentage, 5);
+  assert.equal(invoice.total_amount, 1155);
+
+  const updated = await api('PATCH', `/api/invoices/${invoice.id}`, { gst_percentage: 0 });
+  assert.equal(updated.gst_percentage, 0);
+  assert.equal(updated.subtotal_amount, 1100);
+  assert.equal(updated.gst_amount, 0);
+  assert.equal(updated.total_amount, 1100);
+});
+
+test('changing the GST rate is refused on a non-draft invoice', async () => {
+  const invoice = await convert((await createEstimate()).id);
+  await api('PATCH', `/api/invoices/${invoice.id}/status`, { status: 'sent' });
+
+  const res = await rawPatch(`/api/invoices/${invoice.id}`, { gst_percentage: 0 });
+  assert.equal(res.status, 400);
+  assert.match(res.json.error, /draft/);
+
+  const stored = await db.get('SELECT status, gst_percentage, total_amount FROM invoices WHERE id = ?', [invoice.id]);
+  assert.equal(stored.status, 'sent');
+  assert.equal(stored.gst_percentage, 5);
+  assert.equal(stored.total_amount, 1155);
+});
+
+test('a GST rate change is recorded in the invoice change log with the old and new rate', async () => {
+  const invoice = await convert((await createEstimate()).id);
+  await api('PATCH', `/api/invoices/${invoice.id}`, { gst_percentage: 0 });
+
+  const entries = await db.all(
+    "SELECT old_value, new_value FROM invoice_change_log WHERE invoice_id = ? AND field_name = 'gst_percentage'",
+    [invoice.id]
+  );
+  assert.deepEqual(entries.map((e: any) => [e.old_value, e.new_value]), [['5', '0']]);
+});
+
+test('a GST rate change that would put the total below the amount paid is refused and changes nothing', async () => {
+  const invoice = await convert((await createEstimate()).id);
+  await db.run('UPDATE invoices SET paid_amount = 1150 WHERE id = ?', [invoice.id]);
+
+  // 0% would make the total 1100, below the 1150 paid
+  const res = await rawPatch(`/api/invoices/${invoice.id}`, { gst_percentage: 0, title: 'Renamed' });
+  assert.equal(res.status, 400);
+  assert.match(res.json.error, /already paid/);
+
+  const stored = await db.get('SELECT title, gst_percentage, total_amount FROM invoices WHERE id = ?', [invoice.id]);
+  assert.equal(stored.title, 'Repaint');
+  assert.equal(stored.gst_percentage, 5);
+  assert.equal(stored.total_amount, 1155);
+  const logged = await db.get('SELECT COUNT(*) AS n FROM invoice_change_log WHERE invoice_id = ?', [invoice.id]);
+  assert.equal(logged.n, 0);
+});
+
+test('a GST-only change sent the way the edit screen sends it keeps the subtotal (markup included)', async () => {
+  const converted = await convert((await createEstimate()).id);
+  const invoice = await api('GET', `/api/invoices/${converted.id}`);
+  assert.equal(invoice.subtotal_amount, 1100);
+
+  // The edit screen sends the form fields; areas are left out when they were not edited
+  const updated = await api('PATCH', `/api/invoices/${invoice.id}`, {
+    title: invoice.title,
+    description: invoice.description || '',
+    due_date: invoice.due_date || '',
+    payment_terms: invoice.payment_terms,
+    terms_and_notes: invoice.terms_and_notes || '',
+    gst_percentage: 0
+  });
+  assert.equal(updated.subtotal_amount, 1100);
+  assert.equal(updated.gst_amount, 0);
+  assert.equal(updated.total_amount, 1100);
+
+  // Sending the unchanged areas as well recomputes from the areas, which carry no markup
+  const fromAreas = await api('PATCH', `/api/invoices/${invoice.id}`, { project_areas: invoice.project_areas });
+  assert.equal(fromAreas.total_amount, 1000);
 });

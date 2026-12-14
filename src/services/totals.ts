@@ -16,6 +16,19 @@
 // The one place the default GST rate is set (percent).
 export const DEFAULT_GST_PERCENTAGE = 5;
 
+/**
+ * When GST was added to the app, in UTC, in the same format as estimates.created_at.
+ * Estimates created before this are pre-GST: the GST correction set their rate to 0, so
+ * converting one to an invoice today uses DEFAULT_GST_PERCENTAGE instead of its stored 0.
+ *
+ * Fixed value: the time of commit c7eedab "Add GST support" (2026-07-11 14:35:17 -0700).
+ * No estimate could carry a GST rate before that code existed. In production the last
+ * pre-GST estimate (EST-0019) was created 2026-07-10 23:45:56 and the first with GST
+ * (EST-0020) 2026-07-11 23:28:34, both UTC, so no estimate falls between this cutoff
+ * and the production add_gst_support migration.
+ */
+export const GST_START_UTC = '2026-07-11 21:35:17';
+
 export interface TotalsArea {
   labor_cost?: number | string | null;
   labor_hours?: number | string | null;

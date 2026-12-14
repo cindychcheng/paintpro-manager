@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Save, ArrowLeft, AlertCircle, Edit3, Plus, Trash2 } from 'lucide-react';
 import { Invoice, ProjectArea } from '../services/api';
 import apiService from '../services/api';
-import { computeTotals, DEFAULT_GST_PERCENTAGE } from '../utils/totals';
+import { computeTotals, totalsFromSubtotal, DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
 interface InvoiceEditProps {
   invoice: Invoice;
@@ -18,6 +18,7 @@ interface EditableInvoiceData {
   terms_and_notes: string;
   created_at: string;
   project_areas: ProjectArea[];
+  gst_percentage: number;
 }
 
 const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) => {
@@ -28,8 +29,12 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
     payment_terms: invoice.payment_terms,
     terms_and_notes: invoice.terms_and_notes || '',
     created_at: invoice.created_at ? invoice.created_at.split('T')[0] : '',
-    project_areas: invoice.project_areas || []
+    project_areas: invoice.project_areas || [],
+    gst_percentage: invoice.gst_percentage ?? DEFAULT_GST_PERCENTAGE
   });
+
+  // GST rate can be changed only while the invoice is a draft (the server enforces this too)
+  const canEditGst = invoice.status === 'draft';
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -41,12 +46,17 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
     }).format(amount);
   };
 
-  // Same formula the server saves: no markup on invoices, the invoice's own GST rate
-  const calculateTotals = () => computeTotals({
-    areas: formData.project_areas,
-    markupPercentage: 0,
-    gstPercentage: invoice.gst_percentage ?? DEFAULT_GST_PERCENTAGE
-  });
+  // Same formula the server saves, with the invoice's own (edited) GST rate:
+  // - areas edited: recomputed from the areas, no markup (invoices carry none)
+  // - areas unchanged: the current pre-tax subtotal is kept and the rate applied to it
+  // Unedited areas are left out of the save, so the server keeps the subtotal (see handleSubmit)
+  const areasEdited = JSON.stringify(formData.project_areas) !== JSON.stringify(invoice.project_areas || []);
+  const calculateTotals = () => {
+    const gstPercentage = Number.isFinite(formData.gst_percentage) ? formData.gst_percentage : 0;
+    const fromAreas = computeTotals({ areas: formData.project_areas, markupPercentage: 0, gstPercentage });
+    if (areasEdited || invoice.subtotal_amount === null || invoice.subtotal_amount === undefined) return fromAreas;
+    return { ...fromAreas, ...totalsFromSubtotal(Number(invoice.subtotal_amount), gstPercentage) };
+  };
 
   const addProjectArea = () => {
     setFormData(prev => ({
@@ -94,6 +104,9 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
     // Basic validation
     const newErrors: Record<string, string> = {};
     if (!formData.title.trim()) newErrors.title = 'Title is required';
+    if (canEditGst && (!Number.isFinite(formData.gst_percentage) || formData.gst_percentage < 0 || formData.gst_percentage > 100)) {
+      newErrors.gst_percentage = 'GST rate must be a number from 0 to 100';
+    }
 
     formData.project_areas.forEach((area, index) => {
       if (!area.area_name.trim()) newErrors[`area_${index}_name`] = 'Area name is required';
@@ -112,15 +125,22 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(formData),
+        // Areas are sent only when edited (sending them recomputes totals from the areas, which
+        // carry no markup); the GST rate only on drafts
+        body: JSON.stringify({
+          ...formData,
+          project_areas: areasEdited ? formData.project_areas : undefined,
+          gst_percentage: canEditGst ? formData.gst_percentage : undefined
+        }),
       });
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+
+      const result = await response.json().catch(() => null);
+
+      if (!response.ok || !result) {
+        setErrors({ submit: result?.error || `Failed to update invoice (HTTP ${response.status})` });
+        return;
       }
-      
-      const result = await response.json();
-      
+
       if (result.success) {
         onSave(result.data);
       } else {
@@ -510,6 +530,29 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
         {/* Cost Summary */}
         <div className="bg-white rounded-lg shadow p-6">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">Cost Summary</h3>
+          <div className="mb-4 max-w-xs">
+            <label htmlFor="invoice-gst-percentage" className="block text-sm font-medium text-gray-700 mb-2">
+              GST rate (%)
+            </label>
+            <input
+              id="invoice-gst-percentage"
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              value={Number.isFinite(formData.gst_percentage) ? formData.gst_percentage : ''}
+              onChange={(e) => setFormData(prev => ({ ...prev, gst_percentage: e.target.value === '' ? NaN : parseFloat(e.target.value) }))}
+              disabled={!canEditGst}
+              readOnly={!canEditGst}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
+            />
+            {!canEditGst && (
+              <p className="text-sm text-gray-500 mt-1">GST can only be changed while the invoice is a draft.</p>
+            )}
+            {errors.gst_percentage && (
+              <p className="text-sm text-red-600 mt-1">{errors.gst_percentage}</p>
+            )}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="bg-gray-50 p-4 rounded-lg">
               <div className="text-sm text-gray-600">Labor Cost</div>

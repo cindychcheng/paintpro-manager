@@ -5,7 +5,7 @@ import fs from 'fs';
 import multer from 'multer';
 import { db } from './models/database';
 import { NumberService } from './services/numberService';
-import { computeTotals, resolveRate, areaLaborCost, DEFAULT_GST_PERCENTAGE } from './services/totals';
+import { computeTotals, totalsFromSubtotal, resolveRate, roundMoney, areaLaborCost, DEFAULT_GST_PERCENTAGE, GST_START_UTC } from './services/totals';
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '5001', 10);
@@ -1302,14 +1302,23 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Only approved estimates can be converted to invoices' });
     }
 
-    // Invoice totals come from the estimate's areas and stored markup, with the current
-    // default GST rate (not the estimate's rate: a pre-GST estimate invoiced today carries GST).
-    // Invoices do not store markup.
+    // Invoice totals come from the estimate's areas and stored markup. Invoices do not store markup.
+    // GST: the invoice inherits the estimate's own rate (so a 0% estimate gives a 0% invoice).
+    // Exception: an estimate created before GST_START_UTC (fixed, see services/totals.ts) had
+    // its rate zeroed by the GST correction, so invoicing it today uses the default rate.
+    // An estimate with no created_at keeps its own rate.
     const projectAreas = await db.all('SELECT * FROM project_areas WHERE estimate_id = ?', [id]);
+    let isPreGstEstimate = false;
+    if (estimate.created_at) {
+      const row = await db.get('SELECT julianday(?) < julianday(?) AS pre', [estimate.created_at, GST_START_UTC]);
+      isPreGstEstimate = row?.pre === 1;
+    }
     const totals = computeTotals({
       areas: projectAreas,
       markupPercentage: resolveRate(estimate.markup_percentage),
-      gstPercentage: DEFAULT_GST_PERCENTAGE
+      gstPercentage: isPreGstEstimate
+        ? DEFAULT_GST_PERCENTAGE
+        : resolveRate(estimate.gst_percentage, DEFAULT_GST_PERCENTAGE)
     });
 
     // Create invoice as DRAFT (without invoice number)
@@ -1509,7 +1518,8 @@ app.patch('/api/invoices/:id', async (req, res) => {
       payment_terms,
       terms_and_notes,
       created_at,
-      project_areas
+      project_areas,
+      gst_percentage
     } = req.body;
 
     // Get current invoice to check status and track changes
@@ -1530,6 +1540,43 @@ app.patch('/api/invoices/:id', async (req, res) => {
     // Validation
     if (title !== undefined && title.trim() === '') {
       return res.status(400).json({ success: false, error: 'Title is required' });
+    }
+
+    // GST rate (draft invoices only, enforced above). Validated before anything is written,
+    // so a refused change leaves the invoice untouched.
+    const currentGstPercentage = resolveRate(currentInvoice.gst_percentage, DEFAULT_GST_PERCENTAGE);
+    let newGstPercentage: number | null = null;
+    if (gst_percentage !== undefined) {
+      const rate = typeof gst_percentage === 'number' ? gst_percentage
+        : typeof gst_percentage === 'string' && gst_percentage.trim() !== '' ? Number(gst_percentage)
+        : NaN;
+      if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+        return res.status(400).json({ success: false, error: 'GST rate must be a number from 0 to 100' });
+      }
+      if (rate !== currentGstPercentage) newGstPercentage = rate;
+    }
+    // A GST-only change keeps the invoice's current pre-tax subtotal (which can include markup
+    // carried over from its estimate) and applies the new rate to it. When areas change too,
+    // totals are recomputed from the areas as before.
+    const areasChanging = Array.isArray(project_areas);
+    const gstOnlyTotals = (rate: number) => (currentInvoice.subtotal_amount !== null && currentInvoice.subtotal_amount !== undefined && currentInvoice.subtotal_amount !== '')
+      ? totalsFromSubtotal(Number(currentInvoice.subtotal_amount), rate)
+      : null;
+    if (newGstPercentage !== null) {
+      const prospective = areasChanging
+        ? computeTotals({ areas: project_areas, markupPercentage: 0, gstPercentage: newGstPercentage })
+        : gstOnlyTotals(newGstPercentage) ?? computeTotals({
+            areas: await db.all('SELECT * FROM project_areas WHERE invoice_id = ?', [id]),
+            markupPercentage: 0,
+            gstPercentage: newGstPercentage
+          });
+      const paid = roundMoney(Number(currentInvoice.paid_amount) || 0);
+      if (prospective.total_amount < paid) {
+        return res.status(400).json({
+          success: false,
+          error: `Changing GST to ${newGstPercentage}% would make the total ${prospective.total_amount.toFixed(2)}, less than the ${paid.toFixed(2)} already paid.`
+        });
+      }
     }
 
     // Track changes for change log
@@ -1581,6 +1628,11 @@ app.patch('/api/invoices/:id', async (req, res) => {
       await logChange('created_at', currentInvoice.created_at, created_at);
       updates.push('created_at = ?');
       values.push(created_at);
+    }
+    if (newGstPercentage !== null) {
+      await logChange('gst_percentage', currentGstPercentage, newGstPercentage);
+      updates.push('gst_percentage = ?');
+      values.push(newGstPercentage);
     }
 
     // Handle project areas updates
@@ -1670,13 +1722,17 @@ app.patch('/api/invoices/:id', async (req, res) => {
           await db.run('DELETE FROM project_areas WHERE id = ?', [currentArea.id]);
         }
       }
+    }
 
-      // Recompute totals from the stored areas with the invoice's own GST rate (invoices carry no markup)
-      const storedAreas = await db.all('SELECT * FROM project_areas WHERE invoice_id = ?', [id]);
-      const totals = computeTotals({
-        areas: storedAreas,
+    // Recompute totals when areas or the GST rate change, with the invoice's (possibly new)
+    // GST rate: from the stored areas with no markup (invoices carry none) when areas
+    // changed, otherwise from the current subtotal (see gstOnlyTotals above)
+    if (areasChanging || newGstPercentage !== null) {
+      const rate = newGstPercentage ?? currentGstPercentage;
+      const totals = (!areasChanging && gstOnlyTotals(rate)) || computeTotals({
+        areas: await db.all('SELECT * FROM project_areas WHERE invoice_id = ?', [id]),
         markupPercentage: 0,
-        gstPercentage: resolveRate(currentInvoice.gst_percentage, DEFAULT_GST_PERCENTAGE)
+        gstPercentage: rate
       });
 
       if (totals.total_amount !== currentInvoice.total_amount) {
