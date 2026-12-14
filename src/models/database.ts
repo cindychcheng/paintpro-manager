@@ -1,59 +1,18 @@
 import sqlite3 from 'sqlite3';
 import { Database } from 'sqlite3';
 import path from 'path';
+import { resolveDatabasePath, isProductionEnv } from './databasePath';
 
-// Determine database path with fallback logic for Railway
-function getDatabasePath(): string {
-  // Explicit override (tests use ':memory:')
-  if (process.env.DATABASE_PATH) {
-    return process.env.DATABASE_PATH;
-  }
-
-  if (process.env.NODE_ENV === 'production') {
-    const fs = require('fs');
-    
-    // Try Railway volume mount path first
-    const volumePath = process.env.RAILWAY_VOLUME_MOUNT_PATH;
-    if (volumePath) {
-      const volumeDbPath = path.join(volumePath, 'painting_business.db');
-      try {
-        // Ensure the directory exists
-        fs.mkdirSync(path.dirname(volumeDbPath), { recursive: true });
-        return volumeDbPath;
-      } catch (error) {
-        console.error('❌ Cannot use volume path:', (error as Error).message);
-      }
-    }
-    
-    // Try /data directory
-    try {
-      const dataPath = '/data';
-      fs.mkdirSync(dataPath, { recursive: true });
-      return path.join(dataPath, 'painting_business.db');
-    } catch (error) {
-      console.error('❌ Cannot create /data directory:', (error as Error).message);
-    }
-    
-    // Try /tmp as fallback (writable but not persistent)
-    try {
-      const tmpPath = '/tmp';
-      fs.mkdirSync(tmpPath, { recursive: true });
-      console.log('⚠️ Using /tmp for database (data will not persist between deployments)');
-      return path.join(tmpPath, 'painting_business.db');
-    } catch (error) {
-      console.error('❌ Cannot use /tmp directory:', (error as Error).message);
-    }
-    
-    // Final fallback to /app
-    console.log('⚠️ Using /app for database (data will not persist between deployments)');
-    return path.join('/app', 'painting_business.db');
-  }
-  
-  // Development
-  return path.join(process.cwd(), 'painting_business.db');
+// Chosen once at load, before simple-app.ts sets NODE_ENV, so it must not depend on NODE_ENV
+// (see databasePath.ts). Throws, stopping the process, rather than open a throwaway database.
+let DB_PATH: string;
+try {
+  DB_PATH = resolveDatabasePath();
+} catch (error) {
+  console.error(`❌ ${(error as Error).message}`);
+  throw error;
 }
-
-const DB_PATH = getDatabasePath();
+const IS_PRODUCTION = isProductionEnv(process.env);
 
 export class DatabaseManager {
   private db: Database;
@@ -64,7 +23,7 @@ export class DatabaseManager {
     console.log(`🗄️ Initializing database at: ${DB_PATH}`);
     
     // Log volume mount information in production
-    if (process.env.NODE_ENV === 'production') {
+    if (IS_PRODUCTION) {
       console.log(`🔗 Railway volume mount path: ${process.env.RAILWAY_VOLUME_MOUNT_PATH || 'NOT SET'}`);
       console.log(`📁 Production data directory: ${path.dirname(DB_PATH)}`);
       
@@ -110,8 +69,14 @@ export class DatabaseManager {
             return false;
           }
         })());
-        
-        // Don't throw - try to continue with in-memory database
+
+        // In production, stop rather than run on a throwaway in-memory database
+        if (IS_PRODUCTION) {
+          console.error('❌ Refusing to start: the production database could not be opened. No fallback.');
+          process.exit(1);
+        }
+
+        // Development only: continue with an in-memory database
         console.log('🔄 Attempting fallback to in-memory database...');
         this.db = new sqlite3.Database(':memory:', (memErr) => {
           if (memErr) {
