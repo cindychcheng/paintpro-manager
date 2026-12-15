@@ -93,6 +93,7 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
       markup_percentage: estimate.markup_percentage,
       terms_and_notes: estimate.terms_and_notes,
       property_address: estimate.property_address,
+      charge_gst: estimate.gst_on_conversion?.charge,
       project_areas: estimate.project_areas?.map(area => ({
         area_name: area.area_name,
         job_type: area.job_type,
@@ -210,6 +211,7 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
       markup_percentage: estimate.markup_percentage,
       terms_and_notes: estimate.terms_and_notes,
       property_address: estimate.property_address,
+      charge_gst: estimate.gst_on_conversion?.charge,
       parent_estimate_id: estimate.id,
       revision_number: estimate.revision_number + 1,
       project_areas: estimate.project_areas?.map(area => ({
@@ -373,6 +375,23 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
               <div className="text-gray-900">#{estimate.revision_number}</div>
             </div>
           </div>
+          {estimate.gst_on_conversion && (
+            <div className="mt-4">
+              <span className="text-sm font-medium text-gray-500">GST when converted to an invoice</span>
+              <div className="text-gray-900 mt-1">
+                {estimate.gst_on_conversion.charge
+                  ? `Will be charged (${estimate.gst_on_conversion.rate}%)`
+                  : 'Will not be charged'}
+                <span className="text-sm text-gray-500">
+                  {estimate.gst_on_conversion.reason === 'chosen'
+                    ? ` · Charge GST: ${estimate.gst_on_conversion.charge ? 'Yes' : 'No'} (saved on this estimate)`
+                    : estimate.gst_on_conversion.reason === 'before_gst'
+                      ? ' · No choice saved; this estimate predates GST, so the default rate applies'
+                      : " · No choice saved; follows this estimate's own GST rate"}
+                </span>
+              </div>
+            </div>
+          )}
           {estimate.property_address && (
             <div className="mt-4">
               <span className="text-sm font-medium text-gray-500">Property address</span>

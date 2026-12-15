@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import ChargeGstToggle from './ChargeGstToggle';
 import JobItemEditor, { newJobItem, PAINTING } from './JobItemEditor';
 import { useJobTypes } from '../hooks/useJobTypes';
 import PropertyAddressInput from './PropertyAddressInput';
@@ -30,6 +31,27 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { jobTypes, addJobType } = useJobTypes();
+  // Charge GST: always saved explicitly, from what the toggle shows. A copy (new version) starts
+  // from the source estimate's choice; a new estimate from the company default.
+  const initialChargeGst = initialData?.charge_gst;
+  const [chargeGst, setChargeGst] = useState<boolean>(
+    initialChargeGst === undefined || initialChargeGst === null ? true : Boolean(Number(initialChargeGst))
+  );
+  const chargeGstTouched = useRef(false);
+  useEffect(() => {
+    if (initialChargeGst !== undefined && initialChargeGst !== null) return;
+    let cancelled = false;
+    fetch('/api/company-settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((result) => {
+        const d = result?.data?.default_charge_gst;
+        // Apply the company default unless the toggle was already changed by hand
+        if (!cancelled && !chargeGstTouched.current && d !== undefined && d !== null) setChargeGst(Number(d) === 1);
+      })
+      .catch(() => { /* keep Yes */ });
+    return () => { cancelled = true; };
+  }, [initialChargeGst]);
+  const gstRate = chargeGst ? DEFAULT_GST_PERCENTAGE : 0;
   const updateItem = (index: number, changes: Partial<ProjectArea>) =>
     setFormData(prev => ({
       ...prev,
@@ -64,7 +86,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
     const totals = computeTotals({
       areas: formData.project_areas,
       markupPercentage: formData.markup_percentage ?? 0,
-      gstPercentage: formData.gst_percentage ?? DEFAULT_GST_PERCENTAGE
+      gstPercentage: gstRate
     });
 
     return {
@@ -101,7 +123,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
 
     setIsSubmitting(true);
     try {
-      const success = await createEstimate(formData);
+      const success = await createEstimate({ ...formData, gst_percentage: undefined, charge_gst: chargeGst });
       if (success) {
         onSave(); // Navigate back to estimates list
       }
@@ -309,20 +331,11 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
             {/* Markup and GST Settings */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t">
               {/* Markup is not entered here: new estimates use 0, copies keep the source's markup */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  GST Percentage
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.5"
-                  value={formData.gst_percentage}
-                  onChange={(e) => setFormData(prev => ({ ...prev, gst_percentage: parseFloat(e.target.value) || 0 }))}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                />
-              </div>
+              <ChargeGstToggle
+                value={chargeGst}
+                onChange={(value) => { chargeGstTouched.current = true; setChargeGst(value); }}
+                note="Saved with this estimate and used when it is converted to an invoice."
+              />
             </div>
 
             {/* Totals Breakdown */}
@@ -334,7 +347,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
                 <span className="font-semibold">${subtotal.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-sm">
-                <span className="text-gray-600">GST ({formData.gst_percentage}%):</span>
+                <span className="text-gray-600">{chargeGst ? `GST (${gstRate}%):` : 'GST: not charged'}</span>
                 <span className="font-semibold">${gstAmount.toFixed(2)}</span>
               </div>
               <div className="flex justify-between pt-2 border-t">

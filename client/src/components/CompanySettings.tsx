@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import ChargeGstToggle from './ChargeGstToggle';
 import { Save, Upload, Building2, Mail, Phone, MapPin, Image, X } from 'lucide-react';
 
 interface CompanySettings {
@@ -8,6 +9,7 @@ interface CompanySettings {
   company_phone: string;
   company_email: string;
   gst_number?: string;
+  default_charge_gst?: number | boolean | null;
   logo_url?: string;
 }
 
@@ -354,6 +356,16 @@ const CompanySettings: React.FC<CompanySettingsProps> = ({ onBack }) => {
                 placeholder="e.g., 76356 3038 RT0001"
               />
               <p className="text-xs text-gray-500 mt-1">This number will appear on estimates and invoices</p>
+            </div>
+
+            {/* Charge GST default for new estimates */}
+            <div className="md:col-span-2">
+              <ChargeGstToggle
+                label="Charge GST on new estimates (default)"
+                value={formData.default_charge_gst === undefined || formData.default_charge_gst === null ? true : Number(formData.default_charge_gst) === 1}
+                onChange={(value) => setFormData(prev => ({ ...prev, default_charge_gst: value ? 1 : 0 }))}
+                note="Only pre-sets the toggle on new estimates. Existing estimates and invoices never change."
+              />
             </div>
 
             {/* Address */}

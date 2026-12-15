@@ -60,6 +60,7 @@ export interface Estimate {
   revision_number: number;
   terms_and_notes?: string;
   property_address?: string | null;
+  charge_gst?: number | boolean | null; // estimates: 1/0 chosen, empty = no choice made (older estimates)
   created_at: string;
   updated_at: string;
   // Populated fields
@@ -75,6 +76,7 @@ export interface Estimate {
   job_state?: string;
   job_zip_code?: string;
   project_areas?: ProjectArea[];
+  gst_on_conversion?: GstOnConversion;
 }
 
 export interface CreateEstimateRequest {
@@ -86,9 +88,17 @@ export interface CreateEstimateRequest {
   gst_percentage?: number;
   terms_and_notes?: string;
   property_address?: string | null;
+  charge_gst?: number | boolean | null; // estimates: 1/0 chosen, empty = no choice made (older estimates)
   project_areas: Omit<ProjectArea, 'id'>[];
   parent_estimate_id?: number;
   revision_number?: number;
+}
+
+// The GST that converting an estimate would charge (one server-side rule)
+export interface GstOnConversion {
+  charge: boolean;
+  rate: number;
+  reason: 'chosen' | 'before_gst' | 'estimate_rate';
 }
 
 export interface Invoice {
@@ -108,6 +118,7 @@ export interface Invoice {
   payment_terms: string;
   terms_and_notes?: string;
   property_address?: string | null;
+  charge_gst?: number | boolean | null; // estimates: 1/0 chosen, empty = no choice made (older estimates)
   voided_at?: string;
   void_reason?: string;
   created_at: string;

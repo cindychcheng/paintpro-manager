@@ -367,6 +367,13 @@ export class DatabaseManager {
         { table: 'company_settings', column: 'job_types', type: 'TEXT' }
       ]);
 
+      // Charge GST: an explicit Yes/No per estimate (empty on existing estimates: no choice made)
+      // and the company default for new estimates (Yes, as today's 5% default)
+      await this.addColumnsMigration('add_gst_choice', [
+        { table: 'estimates', column: 'charge_gst', type: 'INTEGER' },
+        { table: 'company_settings', column: 'default_charge_gst', type: 'INTEGER DEFAULT 1' }
+      ]);
+
       // Check existing data counts
       try {
         const clientCount = await this.get('SELECT COUNT(*) as count FROM clients');

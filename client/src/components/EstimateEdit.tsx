@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import ChargeGstToggle from './ChargeGstToggle';
 import JobItemEditor, { newJobItem, PAINTING } from './JobItemEditor';
 import { useJobTypes } from '../hooks/useJobTypes';
 import { Save, ArrowLeft, AlertCircle, Edit3, Plus, Trash2 } from 'lucide-react';
@@ -35,6 +36,13 @@ const EstimateEdit: React.FC<EstimateEditProps> = ({ estimate, onSave, onCancel 
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { jobTypes, addJobType } = useJobTypes();
+  // Charge GST: shows what converting this estimate would do. Sent only if touched, so an existing
+  // estimate saved without touching it keeps an empty choice.
+  const gstChoice = estimate.gst_on_conversion;
+  const [chargeGst, setChargeGst] = useState<boolean>(
+    gstChoice ? gstChoice.charge : (estimate.gst_percentage ?? DEFAULT_GST_PERCENTAGE) > 0
+  );
+  const [gstTouched, setGstTouched] = useState(false);
   const updateItem = (index: number, changes: Partial<ProjectArea>) =>
     setFormData(prev => ({
       ...prev,
@@ -46,7 +54,7 @@ const EstimateEdit: React.FC<EstimateEditProps> = ({ estimate, onSave, onCancel 
   const totals = computeTotals({
     areas: formData.project_areas,
     markupPercentage: formData.markup_percentage ?? 0,
-    gstPercentage: estimate.gst_percentage ?? DEFAULT_GST_PERCENTAGE
+    gstPercentage: gstTouched ? (chargeGst ? DEFAULT_GST_PERCENTAGE : 0) : (estimate.gst_percentage ?? DEFAULT_GST_PERCENTAGE)
   });
 
   const formatCurrency = (amount: number) => {
@@ -106,7 +114,7 @@ const EstimateEdit: React.FC<EstimateEditProps> = ({ estimate, onSave, onCancel 
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(gstTouched ? { ...formData, charge_gst: chargeGst } : formData),
       });
       
       if (!response.ok) {
@@ -320,6 +328,23 @@ const EstimateEdit: React.FC<EstimateEditProps> = ({ estimate, onSave, onCancel 
               />
             ))}
           </div>
+        </div>
+
+        {/* Charge GST */}
+        <div className="bg-white rounded-lg shadow p-6">
+          <ChargeGstToggle
+            value={chargeGst}
+            onChange={(value) => { setGstTouched(true); setChargeGst(value); }}
+            note={
+              gstTouched
+                ? 'Saved with this estimate and used when it is converted to an invoice.'
+                : gstChoice?.reason === 'before_gst'
+                  ? `No choice saved yet. This estimate predates GST, so converting it charges ${DEFAULT_GST_PERCENTAGE}% unless you choose No.`
+                  : gstChoice?.reason === 'estimate_rate'
+                    ? "No choice saved yet: this follows the estimate's own GST rate. Leave it untouched to keep it that way."
+                    : 'Used when this estimate is converted to an invoice.'
+            }
+          />
         </div>
 
         {/* Cost Summary Display */}

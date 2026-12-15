@@ -164,6 +164,16 @@ const EstimateList: React.FC<EstimateListProps> = ({ onCreateNew, onViewEstimate
   };
 
   const handleConvertToInvoice = async (estimateId: number) => {
+    // Confirm first, stating the GST the invoice will get (the same rule the server applies)
+    const est = estimates.find((e) => e.id === estimateId);
+    const g = est?.gst_on_conversion;
+    const gstLine = !g ? "GST: the estimate's own rate applies."
+      : g.charge ? `GST will be charged at ${g.rate}%.` : 'GST will not be charged.';
+    const why = g?.reason === 'before_gst'
+      ? '\n\nThis estimate predates GST and has no Charge GST choice saved, so the default rate applies. To change that, cancel, edit the estimate and choose No.'
+      : g?.reason === 'estimate_rate' ? "\n\nNo Charge GST choice is saved; this follows the estimate's own GST rate." : '';
+    if (!window.confirm(`Convert ${est?.estimate_number ?? 'this estimate'} to an invoice?\n\n${gstLine}${why}`)) return;
+
     const today = new Date();
     const dueDate = new Date(today.getTime() + 30 * 24 * 60 * 60 * 1000); // 30 days from now
     

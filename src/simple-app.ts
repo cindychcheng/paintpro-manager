@@ -9,6 +9,7 @@ import multer from 'multer';
 import { db } from './models/database';
 import { NumberService } from './services/numberService';
 import { sharedPasswordAuth } from './middleware/sharedPassword';
+import { gstOnConversion, parseChargeGst } from './services/gstChoice';
 import { planItemChanges, ItemPlan, itemForInsert, ItemValues, DEFAULT_JOB_TYPES, JOB_TYPE_MAX } from './services/itemChanges';
 import { computeTotals, totalsFromSubtotal, resolveRate, roundMoney, areaLaborCost, DEFAULT_GST_PERCENTAGE, GST_START_UTC } from './services/totals';
 
@@ -128,8 +129,15 @@ function parsePropertyAddress(raw: unknown): AddressResult {
 
 // Job types: the list offered on the item forms, kept in company_settings.job_types (JSON).
 // Empty means the default list. Adding a type makes it available on every later estimate.
+// "Charge GST" default for new estimates (company settings; Yes when nothing is saved).
+// Only used to pre-set the toggle on a new estimate; it never changes an existing document.
+async function companyDefaultChargeGst(): Promise<boolean> {
+  const row = await db.get('SELECT default_charge_gst FROM company_settings ORDER BY id DESC LIMIT 1');
+  return row?.default_charge_gst === null || row?.default_charge_gst === undefined ? true : Number(row.default_charge_gst) === 1;
+}
+
 async function readJobTypes(): Promise<string[]> {
-  const row = await db.get('SELECT job_types FROM company_settings ORDER BY id LIMIT 1');
+  const row = await db.get('SELECT job_types FROM company_settings ORDER BY id DESC LIMIT 1');
   if (row?.job_types) {
     try {
       const list = JSON.parse(row.job_types);
@@ -160,7 +168,7 @@ app.post('/api/job-types', async (req, res) => {
     if (existing) return res.json({ success: true, data: list, added: false, name: existing });
     if (list.length >= 50) return res.status(400).json({ success: false, error: 'Too many job types (50 at most)' });
     const next = [...list, name];
-    const row = await db.get('SELECT id FROM company_settings ORDER BY id LIMIT 1');
+    const row = await db.get('SELECT id FROM company_settings ORDER BY id DESC LIMIT 1');
     if (row) {
       await db.run('UPDATE company_settings SET job_types = ? WHERE id = ?', [JSON.stringify(next), row.id]);
     } else {
@@ -264,7 +272,8 @@ app.get('/api/estimates', async (req, res) => {
       LIMIT ? OFFSET ?
     `;
     
-    const estimates = await db.all(dataQuery, [...params, parseInt(limit as string), offset]);
+    const rows = await db.all(dataQuery, [...params, parseInt(limit as string), offset]);
+    const estimates = rows.map((row: any) => ({ ...row, gst_on_conversion: gstOnConversion(row) }));
     
     res.json({
       success: true,
@@ -457,6 +466,19 @@ app.post('/api/estimates', async (req, res) => {
       });
     }
 
+    // Charge GST: always stored explicitly on a new estimate, from what the toggle showed. Older
+    // clients that send only gst_percentage get Yes for a rate above 0; with neither, the company default.
+    const chargeGstInput = parseChargeGst(req.body.charge_gst);
+    if (!chargeGstInput.ok) {
+      return res.status(400).json({ success: false, error: chargeGstInput.error });
+    }
+    const sentRate = req.body.gst_percentage;
+    const chargeGst = chargeGstInput.value !== undefined
+      ? chargeGstInput.value
+      : sentRate !== undefined && sentRate !== null && sentRate !== ''
+        ? Number(sentRate) > 0
+        : await companyDefaultChargeGst();
+
     // Job items: validate every one before anything is written (or a number is used up)
     const newItems: ItemValues[] = [];
     // A new estimate version copies its items, so untyped (pre-job-type) items may stay untyped
@@ -473,7 +495,7 @@ app.post('/api/estimates', async (req, res) => {
     const totals = computeTotals({
       areas: newItems as any[],
       markupPercentage: resolveRate(markup_percentage),
-      gstPercentage: resolveRate(req.body.gst_percentage, DEFAULT_GST_PERCENTAGE)
+      gstPercentage: chargeGst ? DEFAULT_GST_PERCENTAGE : 0
     });
     const totalAmount = totals.total_amount;
 
@@ -504,9 +526,9 @@ app.post('/api/estimates', async (req, res) => {
         estimate_number, client_id, title, description, total_amount,
         labor_cost, material_cost, markup_percentage, gst_percentage, gst_amount, subtotal_amount,
         valid_until, terms_and_notes,
-        parent_estimate_id, revision_number, version_group_id, is_current_version, property_address
+        parent_estimate_id, revision_number, version_group_id, is_current_version, property_address, charge_gst
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       estimateNumber,
       client_id,
@@ -525,7 +547,8 @@ app.post('/api/estimates', async (req, res) => {
       actualRevisionNumber,
       versionGroupId || `EST-${estimateNumber}-GROUP`,
       1, // Always current when created
-      propertyAddress.value ?? null
+      propertyAddress.value ?? null,
+      chargeGst ? 1 : 0
     ]);
 
     const estimateId = result.id;
@@ -626,6 +649,7 @@ app.get('/api/estimates/:id', async (req, res) => {
       success: true,
       data: {
         ...estimate,
+        gst_on_conversion: gstOnConversion(estimate),
         project_areas: projectAreas
       }
     });
@@ -1219,12 +1243,17 @@ app.patch('/api/estimates/:id', async (req, res) => {
       markup_percentage,
       terms_and_notes,
       project_areas,
-      property_address
+      property_address,
+      charge_gst
     } = req.body;
 
     // Validation
     if (!title || title.trim() === '') {
       return res.status(400).json({ success: false, error: 'Title is required' });
+    }
+    const chargeGstInput = parseChargeGst(charge_gst);
+    if (!chargeGstInput.ok) {
+      return res.status(400).json({ success: false, error: chargeGstInput.error });
     }
     const propertyAddress = parsePropertyAddress(property_address);
     if (!propertyAddress.ok) {
@@ -1286,6 +1315,15 @@ app.patch('/api/estimates/:id', async (req, res) => {
       updates.push('property_address = ?');
       values.push(propertyAddress.value);
     }
+    // Charge GST: sent only when the toggle was touched. An untouched existing estimate keeps an
+    // empty choice; a touched one stores Yes/No, its rate (default or 0) and recomputed totals.
+    const storedChoice = currentEstimate.charge_gst === null || currentEstimate.charge_gst === undefined
+      ? null : Number(currentEstimate.charge_gst) === 1;
+    const gstChoiceChanged = chargeGstInput.value !== undefined && chargeGstInput.value !== storedChoice;
+    if (gstChoiceChanged) {
+      updates.push('charge_gst = ?', 'gst_percentage = ?');
+      values.push(chargeGstInput.value ? 1 : 0, chargeGstInput.value ? DEFAULT_GST_PERCENTAGE : 0);
+    }
 
     const itemsChanged = Boolean(itemPlan && (itemPlan.updates.length + itemPlan.inserts.length + itemPlan.deletes.length > 0));
 
@@ -1315,8 +1353,9 @@ app.patch('/api/estimates/:id', async (req, res) => {
       await db.run(`UPDATE estimates SET ${updates.join(', ')} WHERE id = ?`, [...values, id]);
     }
 
-    // Recompute totals only when items or markup actually changed, using the estimate's own GST rate
-    if (itemsChanged || markupChanged) {
+    // Recompute totals only when items, markup or the GST choice actually changed, using the
+    // estimate's own (possibly new) GST rate
+    if (itemsChanged || markupChanged || gstChoiceChanged) {
       const estimateRates = await db.get('SELECT markup_percentage, gst_percentage FROM estimates WHERE id = ?', [id]);
       if (estimateRates) {
         const storedAreas = await db.all('SELECT * FROM project_areas WHERE estimate_id = ?', [id]);
@@ -1384,22 +1423,14 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
     }
 
     // Invoice totals come from the estimate's areas and stored markup. Invoices do not store markup.
-    // GST: the invoice inherits the estimate's own rate (so a 0% estimate gives a 0% invoice).
-    // Exception: an estimate created before GST_START_UTC (fixed, see services/totals.ts) had
-    // its rate zeroed by the GST correction, so invoicing it today uses the default rate.
-    // An estimate with no created_at keeps its own rate.
+    // GST: one shared rule (services/gstChoice.ts): an explicit Charge GST Yes/No is always honoured;
+    // with no choice, an estimate from before GST_START_UTC gets the default rate, others their own.
     const projectAreas = await db.all('SELECT * FROM project_areas WHERE estimate_id = ?', [id]);
-    let isPreGstEstimate = false;
-    if (estimate.created_at) {
-      const row = await db.get('SELECT julianday(?) < julianday(?) AS pre', [estimate.created_at, GST_START_UTC]);
-      isPreGstEstimate = row?.pre === 1;
-    }
+    const gst = gstOnConversion(estimate);
     const totals = computeTotals({
       areas: projectAreas,
       markupPercentage: resolveRate(estimate.markup_percentage),
-      gstPercentage: isPreGstEstimate
-        ? DEFAULT_GST_PERCENTAGE
-        : resolveRate(estimate.gst_percentage, DEFAULT_GST_PERCENTAGE)
+      gstPercentage: gst.rate
     });
 
     // Create invoice as DRAFT (without invoice number)
@@ -2095,7 +2126,8 @@ app.get('/api/company-settings', async (req, res) => {
         company_address: '',
         company_phone: '',
         company_email: '',
-        logo_url: ''
+        logo_url: '',
+        default_charge_gst: 1
       }
     });
   } catch (error) {
@@ -2139,6 +2171,11 @@ app.put('/api/company-settings', async (req, res) => {
     if (!company_name || !company_email || !company_phone || !company_address) {
       return res.status(400).json({ success: false, error: 'All company fields are required' });
     }
+    // Default for "Charge GST" on new estimates; only changed when sent
+    const defaultChargeGst = parseChargeGst(req.body.default_charge_gst);
+    if (!defaultChargeGst.ok) {
+      return res.status(400).json({ success: false, error: 'default_charge_gst must be true or false' });
+    }
 
     // Get existing settings
     const existingSettings = await db.get('SELECT * FROM company_settings ORDER BY id DESC LIMIT 1');
@@ -2150,6 +2187,9 @@ app.put('/api/company-settings', async (req, res) => {
         SET company_name = ?, company_address = ?, company_phone = ?, company_email = ?, gst_number = ?, logo_url = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `, [company_name, company_address, company_phone, company_email, gst_number || null, logo_url || null, existingSettings.id]);
+      if (defaultChargeGst.value !== undefined) {
+        await db.run('UPDATE company_settings SET default_charge_gst = ? WHERE id = ?', [defaultChargeGst.value ? 1 : 0, existingSettings.id]);
+      }
 
       const updatedSettings = await db.get('SELECT * FROM company_settings WHERE id = ?', [existingSettings.id]);
       

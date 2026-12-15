@@ -125,7 +125,8 @@ test('converting a 0% estimate produces a 0% invoice', async () => {
 test('converting a pre-GST estimate (zeroed by the correction) produces a 5% invoice', async () => {
   const estimate = await createEstimate({ gst_percentage: 0 });
   // Place the estimate before the add_gst_support migration completed
-  await db.run("UPDATE estimates SET created_at = '2000-01-01 00:00:00' WHERE id = ?", [estimate.id]);
+  // ... and, like a real older estimate, with no Charge GST choice saved
+  await db.run("UPDATE estimates SET created_at = '2000-01-01 00:00:00', charge_gst = NULL WHERE id = ?", [estimate.id]);
 
   const invoice = await convert(estimate.id);
   assert.equal(invoice.gst_percentage, 5);
