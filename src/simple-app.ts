@@ -9,6 +9,7 @@ import multer from 'multer';
 import { db } from './models/database';
 import { NumberService } from './services/numberService';
 import { sharedPasswordAuth } from './middleware/sharedPassword';
+import { planItemChanges, ItemPlan, sameItemValue, ItemField } from './services/itemChanges';
 import { computeTotals, totalsFromSubtotal, resolveRate, roundMoney, areaLaborCost, DEFAULT_GST_PERCENTAGE, GST_START_UTC } from './services/totals';
 
 const app = express();
@@ -1195,65 +1196,88 @@ app.patch('/api/estimates/:id', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Markup percentage must be between 0 and 100' });
     }
 
-    // Build dynamic update query
-    const updates = [];
-    const values = [];
+    const currentEstimate = await db.get('SELECT * FROM estimates WHERE id = ?', [id]);
+    if (!currentEstimate) {
+      return res.status(404).json({ success: false, error: 'Estimate not found' });
+    }
 
-    if (title !== undefined) {
+    // Items: plan the in-place changes and validate them all before writing anything
+    let itemPlan: ItemPlan | null = null;
+    if (project_areas !== undefined) {
+      if (!Array.isArray(project_areas)) {
+        return res.status(400).json({ success: false, error: 'project_areas must be a list' });
+      }
+      const currentItems = await db.all('SELECT * FROM project_areas WHERE estimate_id = ? ORDER BY id', [id]);
+      const planned = planItemChanges(currentItems, project_areas);
+      if (!planned.ok) {
+        return res.status(400).json({ success: false, error: planned.error });
+      }
+      itemPlan = planned.plan;
+    }
+
+    // Estimate fields: write only what actually changed ('' and NULL count as the same blank)
+    const blank = (v: unknown) => v === null || v === undefined || v === '';
+    const differs = (stored: unknown, next: unknown) =>
+      blank(stored) ? !blank(next) : blank(next) ? true : String(stored) !== String(next);
+    const updates: string[] = [];
+    const values: unknown[] = [];
+    if (title !== undefined && differs(currentEstimate.title, title)) {
       updates.push('title = ?');
       values.push(title);
     }
-    if (description !== undefined) {
+    if (description !== undefined && differs(currentEstimate.description, description)) {
       updates.push('description = ?');
       values.push(description);
     }
-    if (valid_until !== undefined) {
+    if (valid_until !== undefined && differs(currentEstimate.valid_until, valid_until)) {
       updates.push('valid_until = ?');
       values.push(valid_until || null);
     }
-    if (markup_percentage !== undefined) {
+    const markupChanged = markup_percentage !== undefined
+      && Number(markup_percentage) !== Number(currentEstimate.markup_percentage ?? 0);
+    if (markupChanged) {
       updates.push('markup_percentage = ?');
       values.push(markup_percentage);
     }
-    if (terms_and_notes !== undefined) {
+    if (terms_and_notes !== undefined && differs(currentEstimate.terms_and_notes, terms_and_notes)) {
       updates.push('terms_and_notes = ?');
       values.push(terms_and_notes);
     }
-    if (propertyAddress.value !== undefined) {
+    if (propertyAddress.value !== undefined && differs(currentEstimate.property_address, propertyAddress.value)) {
       updates.push('property_address = ?');
       values.push(propertyAddress.value);
     }
 
-    updates.push('updated_at = CURRENT_TIMESTAMP');
+    const itemsChanged = Boolean(itemPlan && (itemPlan.updates.length + itemPlan.inserts.length + itemPlan.deletes.length > 0));
 
-    await db.run(`UPDATE estimates SET ${updates.join(', ')} WHERE id = ?`, [...values, id]);
-    
-    // Handle project areas update if provided
-    if (project_areas && Array.isArray(project_areas)) {
-      // Delete existing project areas for this estimate
-      await db.run('DELETE FROM project_areas WHERE estimate_id = ?', [id]);
-      
-      // Insert new project areas
-      for (const area of project_areas) {
-        await db.run(`
-          INSERT INTO project_areas (
-            estimate_id, area_name, area_type, surface_type, square_footage, 
-            ceiling_height, prep_requirements, paint_type, paint_brand, 
-            paint_color, finish_type, number_of_coats, labor_hours, 
-            labor_rate, labor_cost, material_cost, notes
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, [
-          id, area.area_name, area.area_type || 'indoor', area.surface_type || 'drywall',
-          area.square_footage || 0, area.ceiling_height || 8, area.prep_requirements || '',
-          area.paint_type || 'Latex', area.paint_brand || 'Benjamin Moore', area.paint_color || '',
-          area.finish_type || 'Eggshell', area.number_of_coats || 2, area.labor_hours || 0,
-          area.labor_rate || 45, area.labor_cost ?? null, area.material_cost || 0, area.notes || ''
-        ]);
+    // Items, in place: ids stay stable, blanks stay blank, no defaults filled in
+    if (itemPlan) {
+      for (const { id: itemId, set } of itemPlan.updates) {
+        const cols = Object.keys(set);
+        await db.run(
+          `UPDATE project_areas SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ? AND estimate_id = ?`,
+          [...cols.map((c) => (set as any)[c]), itemId, id]
+        );
+      }
+      for (const item of itemPlan.inserts) {
+        const cols = Object.keys(item);
+        await db.run(
+          `INSERT INTO project_areas (estimate_id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`,
+          [id, ...cols.map((c) => (item as any)[c])]
+        );
+      }
+      for (const itemId of itemPlan.deletes) {
+        await db.run('DELETE FROM project_areas WHERE id = ? AND estimate_id = ?', [itemId, id]);
       }
     }
 
-    // Recompute totals whenever areas or markup change, using the estimate's own GST rate
-    if ((project_areas && Array.isArray(project_areas)) || markup_percentage !== undefined) {
+    if (updates.length > 0 || itemsChanged) {
+      updates.push('updated_at = CURRENT_TIMESTAMP');
+      await db.run(`UPDATE estimates SET ${updates.join(', ')} WHERE id = ?`, [...values, id]);
+    }
+
+    // Recompute totals only when items or markup actually changed, using the estimate's own GST rate
+    if (itemsChanged || markupChanged) {
       const estimateRates = await db.get('SELECT markup_percentage, gst_percentage FROM estimates WHERE id = ?', [id]);
       if (estimateRates) {
         const storedAreas = await db.all('SELECT * FROM project_areas WHERE estimate_id = ?', [id]);
@@ -1582,7 +1606,23 @@ app.patch('/api/invoices/:id', async (req, res) => {
     // A GST-only change keeps the invoice's current pre-tax subtotal (which can include markup
     // carried over from its estimate) and applies the new rate to it. When areas change too,
     // totals are recomputed from the areas as before.
-    const areasChanging = Array.isArray(project_areas);
+    // Items count as changing only if one is really edited, added or removed (a save that sends
+    // the items unchanged must not recompute totals, which would drop markup carried from the estimate)
+    const INVOICE_ITEM_FIELDS: ItemField[] = [
+      'area_name', 'area_type', 'surface_type', 'square_footage', 'ceiling_height',
+      'prep_requirements', 'paint_type', 'paint_brand', 'paint_color', 'finish_type',
+      'number_of_coats', 'labor_cost', 'material_cost', 'notes'
+    ];
+    const itemChanged = (sent: any, stored: any) =>
+      INVOICE_ITEM_FIELDS.some((field) => sent[field] !== undefined && !sameItemValue(field, stored[field], sent[field]));
+    let areasChanging = false;
+    if (Array.isArray(project_areas)) {
+      const storedItems = await db.all('SELECT * FROM project_areas WHERE invoice_id = ?', [id]);
+      const storedById = new Map(storedItems.map((a: any) => [a.id, a]));
+      const sentIds = new Set(project_areas.filter((a: any) => a && a.id).map((a: any) => a.id));
+      areasChanging = project_areas.some((a: any) => !a || !a.id || !storedById.has(a.id) || itemChanged(a, storedById.get(a.id)))
+        || storedItems.some((a: any) => !sentIds.has(a.id));
+    }
     const gstOnlyTotals = (rate: number) => (currentInvoice.subtotal_amount !== null && currentInvoice.subtotal_amount !== undefined && currentInvoice.subtotal_amount !== '')
       ? totalsFromSubtotal(Number(currentInvoice.subtotal_amount), rate)
       : null;
@@ -1619,36 +1659,39 @@ app.patch('/api/invoices/:id', async (req, res) => {
       }
     };
 
-    // Build dynamic update query
+    // Build dynamic update query ('' and NULL count as the same blank, so an unchanged save logs nothing)
+    const isBlank = (v: unknown) => v === null || v === undefined || v === '';
+    const fieldDiffers = (next: unknown, stored: unknown) =>
+      next !== undefined && (isBlank(stored) ? !isBlank(next) : isBlank(next) || String(next) !== String(stored));
     const updates = [];
     const values = [];
 
-    if (title !== undefined && title !== currentInvoice.title) {
+    if (fieldDiffers(title, currentInvoice.title)) {
       await logChange('title', currentInvoice.title, title);
       updates.push('title = ?');
       values.push(title);
     }
-    if (description !== undefined && description !== currentInvoice.description) {
+    if (fieldDiffers(description, currentInvoice.description)) {
       await logChange('description', currentInvoice.description, description);
       updates.push('description = ?');
       values.push(description);
     }
-    if (due_date !== undefined && due_date !== currentInvoice.due_date) {
+    if (fieldDiffers(due_date, currentInvoice.due_date)) {
       await logChange('due_date', currentInvoice.due_date, due_date);
       updates.push('due_date = ?');
       values.push(due_date || null);
     }
-    if (payment_terms !== undefined && payment_terms !== currentInvoice.payment_terms) {
+    if (fieldDiffers(payment_terms, currentInvoice.payment_terms)) {
       await logChange('payment_terms', currentInvoice.payment_terms, payment_terms);
       updates.push('payment_terms = ?');
       values.push(payment_terms);
     }
-    if (terms_and_notes !== undefined && terms_and_notes !== currentInvoice.terms_and_notes) {
+    if (fieldDiffers(terms_and_notes, currentInvoice.terms_and_notes)) {
       await logChange('terms_and_notes', currentInvoice.terms_and_notes, terms_and_notes);
       updates.push('terms_and_notes = ?');
       values.push(terms_and_notes);
     }
-    if (created_at !== undefined && created_at !== currentInvoice.created_at) {
+    if (fieldDiffers(created_at, currentInvoice.created_at)) {
       await logChange('created_at', currentInvoice.created_at, created_at);
       updates.push('created_at = ?');
       values.push(created_at);
@@ -1664,8 +1707,8 @@ app.patch('/api/invoices/:id', async (req, res) => {
       values.push(newGstPercentage);
     }
 
-    // Handle project areas updates
-    if (project_areas && Array.isArray(project_areas)) {
+    // Handle project areas updates (only when an item is really edited, added or removed)
+    if (areasChanging && Array.isArray(project_areas)) {
       // Get current project areas
       const currentAreas = await db.all('SELECT * FROM project_areas WHERE invoice_id = ? ORDER BY id', [id]);
 
@@ -1684,14 +1727,7 @@ app.patch('/api/invoices/:id', async (req, res) => {
               'prep_requirements', 'paint_type', 'paint_brand', 'paint_color', 'finish_type',
               'number_of_coats', 'labor_cost', 'material_cost', 'notes'
             ];
-            let hasChanges = false;
-
-            for (const field of fieldsToCheck) {
-              if (area[field] !== currentArea[field]) {
-                hasChanges = true;
-                break;
-              }
-            }
+            const hasChanges = itemChanged(area, currentArea);
 
             if (hasChanges) {
               // Log the change

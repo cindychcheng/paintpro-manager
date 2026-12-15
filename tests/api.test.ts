@@ -263,7 +263,8 @@ test('a GST-only change sent the way the edit screen sends it keeps the subtotal
   assert.equal(updated.gst_amount, 0);
   assert.equal(updated.total_amount, 1100);
 
-  // Sending the unchanged areas as well recomputes from the areas, which carry no markup
-  const fromAreas = await api('PATCH', `/api/invoices/${invoice.id}`, { project_areas: invoice.project_areas });
-  assert.equal(fromAreas.total_amount, 1000);
+  // Sending the unchanged areas as well changes nothing (no recompute, so the markup is kept)
+  const unchangedAreas = await api('PATCH', `/api/invoices/${invoice.id}`, { project_areas: invoice.project_areas });
+  assert.equal(unchangedAreas.subtotal_amount, 1100);
+  assert.equal(unchangedAreas.total_amount, 1100);
 });
