@@ -12,7 +12,7 @@
     "client:build": "cd client && npm install && npm run build",
     "full:dev": "concurrently \"npm run dev\" \"npm run client:dev\"",
     "seed": "ts-node src/scripts/seedData.ts",
-    "test": "NODE_ENV=test DATABASE_PATH=:memory: APP_PASSWORD=test-only-shared-password TS_NODE_TRANSPILE_ONLY=true node -r ts-node/register --test tests/*.test.ts",
+    "test": "NODE_ENV=test DATABASE_PATH=:memory: APP_PASSWORD=test-only-shared-password TS_NODE_TRANSPILE_ONLY=true node -r ./tests/quiet-logs.js -r ts-node/register --test tests/*.test.ts",
     "gst:correction": "ts-node src/scripts/gstCorrection.ts",
     "railway:build": "npm run build",
     "railway:start": "NODE_ENV=production npm start"
