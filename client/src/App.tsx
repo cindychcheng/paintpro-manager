@@ -227,10 +227,10 @@ function App() {
             <div className="bg-white/70 backdrop-blur-sm rounded-3xl shadow-xl border border-white/20 p-8 bg-gradient-to-br from-white to-slate-50">
               <div className="text-center">
                 <h2 className="text-4xl font-bold bg-gradient-to-r from-slate-800 to-purple-800 bg-clip-text text-transparent mb-4">
-                  Welcome to PaintPro Manager
+                  Welcome
                 </h2>
                 <p className="text-xl text-slate-600 mb-12 max-w-3xl mx-auto">
-                  Streamline your painting business with professional estimates, invoices, and client management.
+                  Professional estimates, invoices, and client management for your jobs.
                 </p>
                 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
@@ -402,8 +402,8 @@ function App() {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path>
                   </svg>
                 </div>
-                <span className="hidden sm:inline">PaintPro Manager</span>
-                <span className="sm:hidden">PaintPro</span>
+                <span className="hidden sm:inline">Estimates and Invoices</span>
+                <span className="sm:hidden">Estimates</span>
               </button>
             </div>
             

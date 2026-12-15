@@ -9,7 +9,7 @@ import type { Request, RequestHandler } from 'express';
 import { isProductionEnv, PathEnv } from '../models/databasePath';
 
 export const MIN_PASSWORD_LENGTH = 12;
-export const REALM = 'PaintPro';
+export const REALM = 'Estimates and invoices';
 
 /**
  * The shared password, or null when none is set outside production (local development only).

@@ -300,7 +300,7 @@ const CompanySettings: React.FC<CompanySettingsProps> = ({ onBack }) => {
                 className={`w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
                   errors.company_name ? 'border-red-300' : 'border-gray-300'
                 }`}
-                placeholder="e.g., ABC Painting Company"
+                placeholder="e.g., ABC Property Services"
               />
               {errors.company_name && <p className="text-red-500 text-sm mt-1">{errors.company_name}</p>}
             </div>

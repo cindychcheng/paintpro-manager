@@ -221,7 +221,7 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
                 className={`w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
                   errors.title ? 'border-red-300' : 'border-gray-300'
                 }`}
-                placeholder="e.g., Interior Painting - Living Room & Kitchen"
+                placeholder="e.g., Unit 304 - Kitchen repairs and cleaning"
               />
               {errors.title && <p className="text-red-500 text-sm mt-1">{errors.title}</p>}
             </div>

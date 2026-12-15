@@ -12,11 +12,12 @@ interface PDFOptions {
   logo?: string;
 }
 
+// No made-up fallbacks: if a setting is blank, nothing is printed for it
 const defaultOptions: PDFOptions = {
-  companyName: 'Painting Business Manager',
-  companyAddress: '123 Business Street, City, State 12345',
-  companyPhone: '(555) 123-4567',
-  companyEmail: 'info@paintingbusiness.com',
+  companyName: '',
+  companyAddress: '',
+  companyPhone: '',
+  companyEmail: '',
 };
 
 // Fetch company settings from API
@@ -107,7 +108,7 @@ export const generateEstimatePDF = async (estimate: Estimate, options: PDFOption
   const headerStartX = 20 + logoWidth;
   doc.setFontSize(18);
   doc.setTextColor(37, 99, 235); // Blue color
-  doc.text(opts.companyName || 'Painting Business', headerStartX, yPosition);
+  doc.text(opts.companyName || '', headerStartX, yPosition);
   
   yPosition += 7;
   doc.setFontSize(9);
@@ -123,9 +124,13 @@ export const generateEstimatePDF = async (estimate: Estimate, options: PDFOption
   }
   
   // Phone, Email, and GST number on separate lines to prevent overlap
-  doc.text(`Phone: ${opts.companyPhone || ''}`, headerStartX, yPosition);
-  yPosition += 4;
-  doc.text(`Email: ${opts.companyEmail || ''}`, headerStartX, yPosition);
+  if (opts.companyPhone) {
+    doc.text(`Phone: ${opts.companyPhone}`, headerStartX, yPosition);
+    yPosition += 4;
+  }
+  if (opts.companyEmail) {
+    doc.text(`Email: ${opts.companyEmail}`, headerStartX, yPosition);
+  }
 
   // Add GST number if available
   if (opts.gstNumber) {
@@ -387,7 +392,7 @@ export const generateInvoicePDF = async (invoice: Invoice, options: PDFOptions =
   const headerStartX = 20 + logoWidth;
   doc.setFontSize(18);
   doc.setTextColor(37, 99, 235); // Blue color
-  doc.text(opts.companyName || 'Painting Business', headerStartX, yPosition);
+  doc.text(opts.companyName || '', headerStartX, yPosition);
   
   yPosition += 7;
   doc.setFontSize(9);
@@ -403,9 +408,13 @@ export const generateInvoicePDF = async (invoice: Invoice, options: PDFOptions =
   }
   
   // Phone, Email, and GST number on separate lines to prevent overlap
-  doc.text(`Phone: ${opts.companyPhone || ''}`, headerStartX, yPosition);
-  yPosition += 4;
-  doc.text(`Email: ${opts.companyEmail || ''}`, headerStartX, yPosition);
+  if (opts.companyPhone) {
+    doc.text(`Phone: ${opts.companyPhone}`, headerStartX, yPosition);
+    yPosition += 4;
+  }
+  if (opts.companyEmail) {
+    doc.text(`Email: ${opts.companyEmail}`, headerStartX, yPosition);
+  }
 
   // Add GST number if available
   if (opts.gstNumber) {

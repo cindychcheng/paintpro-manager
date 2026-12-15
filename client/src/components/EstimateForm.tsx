@@ -168,7 +168,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
           </button>
           <div>
             <h2 className="text-xl sm:text-2xl font-bold text-gray-900">Create New Estimate</h2>
-            <p className="text-sm sm:text-base text-gray-600 hidden sm:block">Fill out the details for your painting project estimate</p>
+            <p className="text-sm sm:text-base text-gray-600 hidden sm:block">Fill out the details for your project estimate</p>
           </div>
         </div>
         
@@ -254,7 +254,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
                 className={`w-full border rounded-lg px-4 py-3 sm:py-2 text-base sm:text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
                   errors.title ? 'border-red-300' : 'border-gray-300'
                 }`}
-                placeholder="e.g., Interior Painting - Living Room & Kitchen"
+                placeholder="e.g., Unit 304 - Kitchen repairs and cleaning"
               />
               {errors.title && <p className="text-red-500 text-sm mt-1">{errors.title}</p>}
             </div>

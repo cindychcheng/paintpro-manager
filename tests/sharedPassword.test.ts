@@ -67,7 +67,7 @@ test('every registered route except GET /api/health asks for the password', asyn
       assert.equal(res.status, 200, 'health stays open');
     } else {
       assert.equal(res.status, 401, `${method} ${p} must need the password`);
-      assert.match(res.headers.get('www-authenticate') || '', /^Basic realm="PaintPro"/);
+      assert.match(res.headers.get('www-authenticate') || '', /^Basic realm="Estimates and invoices"/);
     }
   }
 });
