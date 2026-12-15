@@ -1,3 +1,6 @@
+// Must be the first import: stops the process before the database opens if APP_PASSWORD is
+// missing (production) or too short.
+import { APP_PASSWORD } from './config/appPassword';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
@@ -5,6 +8,7 @@ import fs from 'fs';
 import multer from 'multer';
 import { db } from './models/database';
 import { NumberService } from './services/numberService';
+import { sharedPasswordAuth } from './middleware/sharedPassword';
 import { computeTotals, totalsFromSubtotal, resolveRate, roundMoney, areaLaborCost, DEFAULT_GST_PERCENTAGE, GST_START_UTC } from './services/totals';
 
 const app = express();
@@ -15,6 +19,18 @@ if (!process.env.NODE_ENV) {
   process.env.NODE_ENV = 'production';
 }
 
+
+// Railway's edge proxy is one hop in front of the app: req.ip is the client address it reports.
+// A fixed hop count, not `true`, so a client-supplied X-Forwarded-For cannot choose its own address.
+app.set('trust proxy', 1);
+
+// Shared password for everything except GET /api/health. Registered before every other
+// middleware and route, so no page, file or API route is reachable without it.
+if (APP_PASSWORD) {
+  app.use(sharedPasswordAuth({ password: APP_PASSWORD }));
+} else {
+  console.warn('⚠️ APP_PASSWORD is not set: running WITHOUT a password (local development only).');
+}
 
 // Middleware
 app.use(cors());
@@ -616,55 +632,6 @@ app.get('/api/estimates/:id/changelog', async (req, res) => {
   } catch (error) {
     console.error('Error getting estimate changelog:', error);
     res.status(500).json({ success: false, error: 'Failed to get estimate changelog' });
-  }
-});
-
-// Test endpoint to check basic database operations
-app.post('/api/test-revision/:id', async (req, res) => {
-  try {
-    const { id } = req.params;
-    console.log('Testing revision for estimate:', id);
-    
-    const estimate = await db.get('SELECT * FROM estimates WHERE id = ?', [id]);
-    console.log('Found estimate:', estimate);
-    
-    res.json({
-      success: true,
-      message: 'Basic database test passed',
-      estimate
-    });
-  } catch (error) {
-    console.error('Test failed:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Test failed',
-      details: (error as Error).message
-    });
-  }
-});
-
-// Debug endpoint to check revision logs
-app.get('/api/debug-revisions/:id', async (req, res) => {
-  try {
-    const { id } = req.params;
-    
-    const revisions = await db.all('SELECT * FROM estimate_revisions WHERE estimate_id = ? ORDER BY created_at DESC', [id]);
-    const estimate = await db.get('SELECT revision_number FROM estimates WHERE id = ?', [id]);
-    
-    res.json({
-      success: true,
-      data: {
-        estimate_revision_number: estimate?.revision_number,
-        revision_logs_count: revisions.length,
-        revision_logs: revisions
-      }
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: 'Debug failed',
-      details: (error as Error).message
-    });
   }
 });
 
@@ -2023,108 +1990,6 @@ app.put('/api/payments/:id', async (req, res) => {
   }
 });
 
-// TEMPORARY ADMIN ENDPOINT - Check database persistence
-app.get('/api/admin/check-persistence', async (req, res) => {
-  try {
-    const [invoiceCount, paymentCount, clientCount] = await Promise.all([
-      db.get('SELECT COUNT(*) as count FROM invoices'),
-      db.get('SELECT COUNT(*) as count FROM payments'),
-      db.get('SELECT COUNT(*) as count FROM clients')
-    ]);
-
-    const recentInvoices = await db.all(`
-      SELECT id, invoice_number, client_id, title, status, total_amount, paid_amount, created_at
-      FROM invoices
-      ORDER BY created_at DESC
-      LIMIT 5
-    `);
-
-    const recentPayments = await db.all(`
-      SELECT p.id, p.invoice_id, p.amount, p.payment_method, p.payment_date, p.reference_number, i.invoice_number
-      FROM payments p
-      JOIN invoices i ON p.invoice_id = i.id
-      ORDER BY p.created_at DESC
-      LIMIT 5
-    `);
-
-    const dbPath = require('path').resolve(process.env.NODE_ENV === 'production'
-      ? (process.env.RAILWAY_VOLUME_MOUNT_PATH ? `${process.env.RAILWAY_VOLUME_MOUNT_PATH}/painting_business.db` : '/tmp/painting_business.db')
-      : './painting_business.db'
-    );
-
-    res.json({
-      success: true,
-      persistence: {
-        database_path: dbPath,
-        volume_mount_path: process.env.RAILWAY_VOLUME_MOUNT_PATH || 'not set',
-        environment: process.env.NODE_ENV || 'development'
-      },
-      counts: {
-        invoices: invoiceCount.count,
-        payments: paymentCount.count,
-        clients: clientCount.count
-      },
-      recent_data: {
-        invoices: recentInvoices,
-        payments: recentPayments
-      }
-    });
-
-  } catch (error) {
-    console.error('Error checking persistence:', error);
-    res.status(500).json({ success: false, error: 'Failed to check persistence' });
-  }
-});
-
-// TEMPORARY ADMIN ENDPOINT - Remove after cleaning up payments
-app.delete('/api/admin/cleanup-payments', async (req, res) => {
-  try {
-    // Find payments with specific amounts (499.97 and 0.02)
-    const paymentsToDelete = await db.all(`
-      SELECT p.id, p.amount, p.invoice_id, i.invoice_number
-      FROM payments p
-      JOIN invoices i ON p.invoice_id = i.id
-      WHERE p.amount IN (499.97, 0.02)
-    `);
-
-    if (paymentsToDelete.length === 0) {
-      return res.json({ success: true, message: 'No payments found with amounts 499.97 or 0.02' });
-    }
-
-    // Delete each payment and update invoice totals
-    for (const payment of paymentsToDelete) {
-      // Get current invoice
-      const invoice = await db.get('SELECT * FROM invoices WHERE id = ?', [payment.invoice_id]);
-
-      // Delete payment
-      await db.run('DELETE FROM payments WHERE id = ?', [payment.id]);
-
-      // Update invoice paid amount
-      const newPaidAmount = invoice.paid_amount - payment.amount;
-      await db.run('UPDATE invoices SET paid_amount = ? WHERE id = ?', [newPaidAmount, payment.invoice_id]);
-
-      // Update invoice status if needed
-      if (newPaidAmount < invoice.total_amount && invoice.status === 'paid') {
-        await db.run('UPDATE invoices SET status = "sent" WHERE id = ?', [payment.invoice_id]);
-      }
-    }
-
-    res.json({
-      success: true,
-      message: `Deleted ${paymentsToDelete.length} payments`,
-      deletedPayments: paymentsToDelete.map(p => ({
-        id: p.id,
-        amount: p.amount,
-        invoice: p.invoice_number
-      }))
-    });
-
-  } catch (error) {
-    console.error('Error cleaning up payments:', error);
-    res.status(500).json({ success: false, error: 'Failed to cleanup payments' });
-  }
-});
-
 // Company Settings endpoints
 app.get('/api/company-settings', async (req, res) => {
   try {
@@ -2246,6 +2111,11 @@ app.post('/api/upload-logo', upload.single('logo'), async (req, res) => {
     }
     res.status(500).json({ success: false, error: 'Failed to upload logo' });
   }
+});
+
+// Unknown API routes: 404, not the React page
+app.all('/api/*', (req, res) => {
+  res.status(404).json({ success: false, error: 'Not found' });
 });
 
 // Catch-all handler: send back React's index.html file for any non-API routes

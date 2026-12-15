@@ -6,6 +6,9 @@ import type { AddressInfo } from 'net';
 import app from '../src/simple-app';
 import { db } from '../src/models/database';
 
+// The test-only shared password, set by `npm test` (never the real one)
+const AUTH = 'Basic ' + Buffer.from('test:' + process.env.APP_PASSWORD).toString('base64');
+
 let server: Server;
 let baseUrl: string;
 let clientId: number;
@@ -13,7 +16,7 @@ let clientId: number;
 async function api(method: string, path: string, body?: unknown): Promise<any> {
   const res = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: AUTH },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const json = await res.json();
@@ -80,7 +83,7 @@ test('editing estimate areas recomputes markup and GST', async () => {
 test('estimate creation rejects a request with no markup', async () => {
   const res = await fetch(`${baseUrl}/api/estimates`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: AUTH },
     body: JSON.stringify({ client_id: clientId, title: 'Repaint', project_areas: [area(800, 200)] })
   });
   assert.equal(res.status, 400);
@@ -181,7 +184,7 @@ test('a revision recomputes GST and keeps direct labor costs on unchanged areas'
 async function rawPatch(path: string, body: unknown) {
   const res = await fetch(`${baseUrl}${path}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: AUTH },
     body: JSON.stringify(body)
   });
   return { status: res.status, json: await res.json() };
