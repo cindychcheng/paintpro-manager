@@ -25,7 +25,7 @@ const SearchInput = memo(({ searchTerm, onSearchChange }: {
         ref={inputRef}
         type="search"
         name="search-estimates"
-        placeholder="Search estimates..."
+        placeholder="Search by title, number, client or address..."
         defaultValue={searchTerm}
         onInput={(e) => {
           const target = e.target as HTMLInputElement;

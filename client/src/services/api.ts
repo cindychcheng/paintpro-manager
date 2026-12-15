@@ -54,6 +54,7 @@ export interface Estimate {
   valid_until?: string;
   revision_number: number;
   terms_and_notes?: string;
+  property_address?: string | null;
   created_at: string;
   updated_at: string;
   // Populated fields
@@ -79,6 +80,7 @@ export interface CreateEstimateRequest {
   markup_percentage?: number;
   gst_percentage?: number;
   terms_and_notes?: string;
+  property_address?: string | null;
   project_areas: Omit<ProjectArea, 'id'>[];
   parent_estimate_id?: number;
   revision_number?: number;
@@ -100,6 +102,7 @@ export interface Invoice {
   due_date?: string;
   payment_terms: string;
   terms_and_notes?: string;
+  property_address?: string | null;
   voided_at?: string;
   void_reason?: string;
   created_at: string;

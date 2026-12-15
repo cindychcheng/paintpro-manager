@@ -188,7 +188,7 @@ const InvoiceList: React.FC<InvoiceListProps> = ({ onViewInvoice, onEditInvoice,
           <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-slate-400" size={20} />
           <input
             type="text"
-            placeholder="Search invoices..."
+            placeholder="Search by title, number, client or address..."
             value={searchTerm}
             onChange={(e) => {
               e.preventDefault();

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Save, ArrowLeft, AlertCircle, Edit3, Plus, Trash2 } from 'lucide-react';
 import { Invoice, ProjectArea } from '../services/api';
 import apiService from '../services/api';
+import PropertyAddressInput from './PropertyAddressInput';
 import { computeTotals, totalsFromSubtotal, DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
 interface InvoiceEditProps {
@@ -19,6 +20,7 @@ interface EditableInvoiceData {
   created_at: string;
   project_areas: ProjectArea[];
   gst_percentage: number;
+  property_address: string;
 }
 
 const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) => {
@@ -30,7 +32,8 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
     terms_and_notes: invoice.terms_and_notes || '',
     created_at: invoice.created_at ? invoice.created_at.split('T')[0] : '',
     project_areas: invoice.project_areas || [],
-    gst_percentage: invoice.gst_percentage ?? DEFAULT_GST_PERCENTAGE
+    gst_percentage: invoice.gst_percentage ?? DEFAULT_GST_PERCENTAGE,
+    property_address: invoice.property_address || ''
   });
 
   // GST rate can be changed only while the invoice is a draft (the server enforces this too)
@@ -130,7 +133,9 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
         body: JSON.stringify({
           ...formData,
           project_areas: areasEdited ? formData.project_areas : undefined,
-          gst_percentage: canEditGst ? formData.gst_percentage : undefined
+          gst_percentage: canEditGst ? formData.gst_percentage : undefined,
+          // Property address, like the GST rate, can only change while the invoice is a draft
+          property_address: canEditGst ? formData.property_address : undefined
         }),
       });
 
@@ -224,6 +229,17 @@ const InvoiceEdit: React.FC<InvoiceEditProps> = ({ invoice, onSave, onCancel }) 
                 placeholder="e.g., Unit 304 - Kitchen repairs and cleaning"
               />
               {errors.title && <p className="text-red-500 text-sm mt-1">{errors.title}</p>}
+            </div>
+
+            <div className="md:col-span-2">
+              <PropertyAddressInput
+                value={formData.property_address}
+                onChange={(value) => setFormData(prev => ({ ...prev, property_address: value }))}
+                disabled={!canEditGst}
+              />
+              {!canEditGst && (
+                <p className="text-sm text-gray-500 mt-1">The property address can only be changed while the invoice is a draft.</p>
+              )}
             </div>
             
             <div className="md:col-span-2">

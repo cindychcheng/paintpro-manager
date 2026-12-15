@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Save, ArrowLeft, AlertCircle, Edit3, Plus, Trash2 } from 'lucide-react';
 import { Estimate, ProjectArea } from '../services/api';
+import PropertyAddressInput from './PropertyAddressInput';
 import { computeTotals, DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
 interface EstimateEditProps {
@@ -15,6 +16,7 @@ interface EditableEstimateData {
   valid_until: string;
   markup_percentage: number;
   terms_and_notes: string;
+  property_address: string;
   project_areas: ProjectArea[];
 }
 
@@ -25,6 +27,7 @@ const EstimateEdit: React.FC<EstimateEditProps> = ({ estimate, onSave, onCancel 
     valid_until: estimate.valid_until || '',
     markup_percentage: estimate.markup_percentage,
     terms_and_notes: estimate.terms_and_notes || '',
+    property_address: estimate.property_address || '',
     project_areas: estimate.project_areas || []
   });
 
@@ -209,6 +212,13 @@ const EstimateEdit: React.FC<EstimateEditProps> = ({ estimate, onSave, onCancel 
                 placeholder="e.g., Unit 304 - Kitchen repairs and cleaning"
               />
               {errors.title && <p className="text-red-500 text-sm mt-1">{errors.title}</p>}
+            </div>
+
+            <div className="md:col-span-2">
+              <PropertyAddressInput
+                value={formData.property_address}
+                onChange={(value) => setFormData(prev => ({ ...prev, property_address: value }))}
+              />
             </div>
             
             <div className="md:col-span-2">

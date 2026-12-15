@@ -110,6 +110,41 @@ app.get('/api/health', (req, res) => {
   res.json({ success: true, message: 'Server is running', timestamp: new Date().toISOString() });
 });
 
+// Property address: optional free text on estimates (carried to invoices).
+// undefined = not sent (leave unchanged); blank = cleared (NULL); otherwise trimmed.
+const PROPERTY_ADDRESS_MAX = 300;
+type AddressResult = { ok: true; value: string | null | undefined } | { ok: false; error: string };
+function parsePropertyAddress(raw: unknown): AddressResult {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (raw === null) return { ok: true, value: null };
+  if (typeof raw !== 'string') return { ok: false, error: 'Property address must be text' };
+  const value = raw.trim();
+  if (value.length > PROPERTY_ADDRESS_MAX) {
+    return { ok: false, error: `Property address must be at most ${PROPERTY_ADDRESS_MAX} characters` };
+  }
+  return { ok: true, value: value === '' ? null : value };
+}
+
+// Suggestions: property addresses already used on estimates, most recently used first
+app.get('/api/property-addresses', async (req, res) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const limit = Math.min(Math.max(parseInt(String(req.query.limit || '10'), 10) || 10, 1), 25);
+    const rows = await db.all(`
+      SELECT property_address, MAX(created_at) AS last_used
+      FROM estimates
+      WHERE property_address IS NOT NULL AND property_address <> '' AND property_address LIKE ?
+      GROUP BY property_address
+      ORDER BY last_used DESC, property_address
+      LIMIT ?
+    `, [`%${q}%`, limit]);
+    res.json({ success: true, data: rows.map((r: any) => r.property_address) });
+  } catch (error) {
+    console.error('Error fetching property addresses:', error);
+    res.status(500).json({ success: false, error: 'Failed to fetch property addresses' });
+  }
+});
+
 // Get all estimates with filtering and pagination
 app.get('/api/estimates', async (req, res) => {
   try {
@@ -139,9 +174,9 @@ app.get('/api/estimates', async (req, res) => {
     }
 
     if (search) {
-      whereClause += ' AND (e.title LIKE ? OR e.estimate_number LIKE ? OR c.name LIKE ?)';
+      whereClause += ' AND (e.title LIKE ? OR e.estimate_number LIKE ? OR c.name LIKE ? OR e.property_address LIKE ?)';
       const searchTerm = `%${search}%`;
-      params.push(searchTerm, searchTerm, searchTerm);
+      params.push(searchTerm, searchTerm, searchTerm, searchTerm);
     }
 
     if (date_from) {
@@ -344,8 +379,14 @@ app.post('/api/estimates', async (req, res) => {
       terms_and_notes,
       project_areas,
       parent_estimate_id,
-      revision_number
+      revision_number,
+      property_address
     } = req.body;
+
+    const propertyAddress = parsePropertyAddress(property_address);
+    if (!propertyAddress.ok) {
+      return res.status(400).json({ success: false, error: propertyAddress.error });
+    }
 
     // Validation
     if (!client_id || !title || !project_areas || project_areas.length === 0) {
@@ -402,9 +443,9 @@ app.post('/api/estimates', async (req, res) => {
         estimate_number, client_id, title, description, total_amount,
         labor_cost, material_cost, markup_percentage, gst_percentage, gst_amount, subtotal_amount,
         valid_until, terms_and_notes,
-        parent_estimate_id, revision_number, version_group_id, is_current_version
+        parent_estimate_id, revision_number, version_group_id, is_current_version, property_address
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       estimateNumber,
       client_id,
@@ -422,7 +463,8 @@ app.post('/api/estimates', async (req, res) => {
       parent_estimate_id || null,
       actualRevisionNumber,
       versionGroupId || `EST-${estimateNumber}-GROUP`,
-      1 // Always current when created
+      1, // Always current when created
+      propertyAddress.value ?? null
     ]);
 
     const estimateId = result.id;
@@ -1015,9 +1057,9 @@ app.get('/api/invoices', async (req, res) => {
     }
 
     if (search) {
-      whereClause += ' AND (i.title LIKE ? OR i.invoice_number LIKE ? OR c.name LIKE ?)';
+      whereClause += ' AND (i.title LIKE ? OR i.invoice_number LIKE ? OR c.name LIKE ? OR i.property_address LIKE ?)';
       const searchTerm = `%${search}%`;
-      params.push(searchTerm, searchTerm, searchTerm);
+      params.push(searchTerm, searchTerm, searchTerm, searchTerm);
     }
 
     if (overdue === 'true') {
@@ -1136,12 +1178,17 @@ app.patch('/api/estimates/:id', async (req, res) => {
       valid_until,
       markup_percentage,
       terms_and_notes,
-      project_areas
+      project_areas,
+      property_address
     } = req.body;
 
     // Validation
     if (!title || title.trim() === '') {
       return res.status(400).json({ success: false, error: 'Title is required' });
+    }
+    const propertyAddress = parsePropertyAddress(property_address);
+    if (!propertyAddress.ok) {
+      return res.status(400).json({ success: false, error: propertyAddress.error });
     }
 
     if (markup_percentage !== undefined && (markup_percentage < 0 || markup_percentage > 100)) {
@@ -1171,6 +1218,10 @@ app.patch('/api/estimates/:id', async (req, res) => {
     if (terms_and_notes !== undefined) {
       updates.push('terms_and_notes = ?');
       values.push(terms_and_notes);
+    }
+    if (propertyAddress.value !== undefined) {
+      updates.push('property_address = ?');
+      values.push(propertyAddress.value);
     }
 
     updates.push('updated_at = CURRENT_TIMESTAMP');
@@ -1294,9 +1345,9 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
       INSERT INTO invoices (
         invoice_number, estimate_id, client_id, title, description,
         total_amount, subtotal_amount, gst_percentage, gst_amount,
-        due_date, payment_terms, terms_and_notes, status
+        due_date, payment_terms, terms_and_notes, status, property_address
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       null, // No invoice number for draft
       estimate.id,
@@ -1310,7 +1361,8 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
       due_date || null,
       payment_terms,
       estimate.terms_and_notes || null,
-      'draft' // Created as draft
+      'draft', // Created as draft
+      estimate.property_address ?? null
     ]);
 
     const invoiceId = result.id;
@@ -1486,7 +1538,8 @@ app.patch('/api/invoices/:id', async (req, res) => {
       terms_and_notes,
       created_at,
       project_areas,
-      gst_percentage
+      gst_percentage,
+      property_address
     } = req.body;
 
     // Get current invoice to check status and track changes
@@ -1507,6 +1560,10 @@ app.patch('/api/invoices/:id', async (req, res) => {
     // Validation
     if (title !== undefined && title.trim() === '') {
       return res.status(400).json({ success: false, error: 'Title is required' });
+    }
+    const propertyAddress = parsePropertyAddress(property_address);
+    if (!propertyAddress.ok) {
+      return res.status(400).json({ success: false, error: propertyAddress.error });
     }
 
     // GST rate (draft invoices only, enforced above). Validated before anything is written,
@@ -1595,6 +1652,11 @@ app.patch('/api/invoices/:id', async (req, res) => {
       await logChange('created_at', currentInvoice.created_at, created_at);
       updates.push('created_at = ?');
       values.push(created_at);
+    }
+    if (propertyAddress.value !== undefined && propertyAddress.value !== (currentInvoice.property_address ?? null)) {
+      await logChange('property_address', currentInvoice.property_address ?? null, propertyAddress.value);
+      updates.push('property_address = ?');
+      values.push(propertyAddress.value);
     }
     if (newGstPercentage !== null) {
       await logChange('gst_percentage', currentGstPercentage, newGstPercentage);

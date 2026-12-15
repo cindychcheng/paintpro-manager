@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { jobAddressLines } from './jobAddress';
 import { Estimate, Invoice } from '../services/api';
 import { DEFAULT_GST_PERCENTAGE } from './totals';
 
@@ -190,7 +191,9 @@ export const generateEstimatePDF = async (estimate: Estimate, options: PDFOption
   doc.text('Bill To:', 20, yPosition);
   
   // Job Address section (right column)
-  const hasJobAddress = estimate.job_address || estimate.job_city || estimate.job_state || estimate.job_zip_code;
+  // Property address on the document, else the client's job address
+  const jobLines = jobAddressLines(estimate);
+  const hasJobAddress = jobLines.length > 0;
   if (hasJobAddress) {
     doc.text('Job Address:', 105, yPosition);
   }
@@ -224,13 +227,8 @@ export const generateEstimatePDF = async (estimate: Estimate, options: PDFOption
   
   // Job Address details (right column)
   if (hasJobAddress) {
-    if (estimate.job_address) {
-      doc.text(estimate.job_address, 105, jobY);
-      jobY += 5;
-    }
-    const jobLocation = [estimate.job_city, estimate.job_state, estimate.job_zip_code].filter(Boolean).join(', ');
-    if (jobLocation) {
-      doc.text(jobLocation, 105, jobY);
+    for (const line of jobLines) {
+      doc.text(line, 105, jobY);
       jobY += 5;
     }
   }
@@ -472,7 +470,9 @@ export const generateInvoicePDF = async (invoice: Invoice, options: PDFOptions =
   doc.text('Bill To:', 20, yPosition);
   
   // Job Address section (right column)
-  const hasJobAddress = invoice.job_address || invoice.job_city || invoice.job_state || invoice.job_zip_code;
+  // Property address on the document, else the client's job address
+  const jobLines = jobAddressLines(invoice);
+  const hasJobAddress = jobLines.length > 0;
   if (hasJobAddress) {
     doc.text('Job Address:', 105, yPosition);
   }
@@ -506,13 +506,8 @@ export const generateInvoicePDF = async (invoice: Invoice, options: PDFOptions =
   
   // Job Address details (right column)
   if (hasJobAddress) {
-    if (invoice.job_address) {
-      doc.text(invoice.job_address, 105, jobY);
-      jobY += 5;
-    }
-    const jobLocation = [invoice.job_city, invoice.job_state, invoice.job_zip_code].filter(Boolean).join(', ');
-    if (jobLocation) {
-      doc.text(jobLocation, 105, jobY);
+    for (const line of jobLines) {
+      doc.text(line, 105, jobY);
       jobY += 5;
     }
   }

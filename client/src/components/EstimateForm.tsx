@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import PropertyAddressInput from './PropertyAddressInput';
 import { Save, Plus, Trash2, ArrowLeft, AlertCircle } from 'lucide-react';
 import { useClients } from '../hooks/useClients';
 import { useEstimates } from '../hooks/useEstimates';
@@ -38,6 +39,7 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
     markup_percentage: initialData?.markup_percentage ?? 0,
     gst_percentage: initialData?.gst_percentage ?? DEFAULT_GST_PERCENTAGE,
     terms_and_notes: initialData?.terms_and_notes || '',
+    property_address: initialData?.property_address || '',
     project_areas: initialData?.project_areas || [{
       area_name: '',
       area_type: 'indoor',
@@ -258,6 +260,12 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
               />
               {errors.title && <p className="text-red-500 text-sm mt-1">{errors.title}</p>}
             </div>
+
+            <PropertyAddressInput
+              value={formData.property_address || ''}
+              onChange={(value) => setFormData(prev => ({ ...prev, property_address: value }))}
+              className="w-full border border-gray-300 rounded-lg px-4 py-3 sm:py-2 text-base sm:text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            />
             
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">

@@ -91,6 +91,7 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
       valid_until: estimate.valid_until,
       markup_percentage: estimate.markup_percentage,
       terms_and_notes: estimate.terms_and_notes,
+      property_address: estimate.property_address,
       project_areas: estimate.project_areas?.map(area => ({
         area_name: area.area_name,
         area_type: area.area_type,
@@ -203,6 +204,7 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
       valid_until: estimate.valid_until,
       markup_percentage: estimate.markup_percentage,
       terms_and_notes: estimate.terms_and_notes,
+      property_address: estimate.property_address,
       parent_estimate_id: estimate.id,
       revision_number: estimate.revision_number + 1,
       project_areas: estimate.project_areas?.map(area => ({
@@ -362,6 +364,12 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
               <div className="text-gray-900">#{estimate.revision_number}</div>
             </div>
           </div>
+          {estimate.property_address && (
+            <div className="mt-4">
+              <span className="text-sm font-medium text-gray-500">Property address</span>
+              <div className="text-gray-900 mt-1">{estimate.property_address}</div>
+            </div>
+          )}
           {estimate.description && (
             <div className="mt-4">
               <span className="text-sm font-medium text-gray-500">Description</span>

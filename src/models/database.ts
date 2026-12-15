@@ -354,6 +354,12 @@ export class DatabaseManager {
       // Add GST (Goods and Services Tax) support
       await this.performGSTMigration();
 
+      // Property address on estimates and invoices (columns only, no backup, no row changes)
+      await this.addColumnsMigration('add_property_address', [
+        { table: 'estimates', column: 'property_address', type: 'TEXT' },
+        { table: 'invoices', column: 'property_address', type: 'TEXT' }
+      ]);
+
       // Check existing data counts
       try {
         const clientCount = await this.get('SELECT COUNT(*) as count FROM clients');
@@ -400,6 +406,43 @@ export class DatabaseManager {
         else resolve(rows);
       });
     });
+  }
+
+  /**
+   * Adds columns only (ALTER TABLE ... ADD COLUMN), once. Takes no backup (each startup backup
+   * would make the clean-up delete the oldest one) and never updates existing rows: existing rows
+   * read the column's default, or NULL. Columns that already exist are skipped.
+   */
+  private async addColumnsMigration(
+    migrationName: string,
+    columns: { table: string; column: string; type: string }[]
+  ): Promise<void> {
+    const migrationRecord = await this.checkMigrationStatus(migrationName);
+    if (migrationRecord?.status === 'completed') {
+      console.log(`ℹ️ Migration '${migrationName}' already completed - skipping`);
+      return;
+    }
+    console.log(`🔄 Starting migration: ${migrationName}`);
+    try {
+      await this.createMigrationLog(migrationName, 'started');
+      const added: string[] = [];
+      for (const { table, column, type } of columns) {
+        const existing = (await this.all(`PRAGMA table_info(${table})`)).map((c: any) => c.name);
+        if (existing.includes(column)) {
+          console.log(`ℹ️ Column ${table}.${column} already exists - skipping`);
+          continue;
+        }
+        await this.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+        added.push(`${table}.${column}`);
+        console.log(`✅ Added column ${table}.${column}`);
+      }
+      await this.updateMigrationLog(migrationName, 'completed', { added });
+      console.log(`✅ Migration '${migrationName}' completed`);
+    } catch (error) {
+      console.error(`❌ Migration '${migrationName}' failed:`, (error as Error).message);
+      await this.updateMigrationLog(migrationName, 'failed', { error: (error as Error).message });
+      throw error;
+    }
   }
 
   public close(): Promise<void> {

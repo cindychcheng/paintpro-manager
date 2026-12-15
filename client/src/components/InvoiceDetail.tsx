@@ -385,6 +385,12 @@ const InvoiceDetail: React.FC<InvoiceDetailProps> = ({ invoiceId, onBack, initia
               </div>
             </div>
           </div>
+          {invoice.property_address && (
+            <div className="mt-4">
+              <span className="text-sm font-medium text-gray-500">Property address</span>
+              <div className="text-gray-900 mt-1">{invoice.property_address}</div>
+            </div>
+          )}
           {invoice.description && (
             <div className="mt-4">
               <span className="text-sm font-medium text-gray-500">Description</span>
