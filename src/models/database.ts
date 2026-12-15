@@ -360,6 +360,13 @@ export class DatabaseManager {
         { table: 'invoices', column: 'property_address', type: 'TEXT' }
       ]);
 
+      // Job items: a job type on each item and the job-type list in company settings.
+      // No default: existing items stay untyped (NULL); no row is rewritten.
+      await this.addColumnsMigration('add_job_types', [
+        { table: 'project_areas', column: 'job_type', type: 'TEXT' },
+        { table: 'company_settings', column: 'job_types', type: 'TEXT' }
+      ]);
+
       // Check existing data counts
       try {
         const clientCount = await this.get('SELECT COUNT(*) as count FROM clients');

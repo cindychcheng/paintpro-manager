@@ -25,7 +25,7 @@ async function ok(method: string, path: string, body?: unknown) {
   assert.ok(r.status < 300, `${method} ${path} -> ${r.status} ${JSON.stringify(r.json)}`);
   return r.json.data;
 }
-const area = { area_name: 'Kitchen', area_type: 'indoor', labor_cost: 100, material_cost: 20 };
+const area = { area_name: 'Kitchen', job_type: 'Painting', area_type: 'indoor', labor_cost: 100, material_cost: 20 };
 const newEstimate = (extra: Record<string, unknown> = {}) =>
   ok('POST', '/api/estimates', { client_id: clientId, title: 'Job', markup_percentage: 0, project_areas: [area], ...extra });
 async function convert(id: number) {

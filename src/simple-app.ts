@@ -9,7 +9,7 @@ import multer from 'multer';
 import { db } from './models/database';
 import { NumberService } from './services/numberService';
 import { sharedPasswordAuth } from './middleware/sharedPassword';
-import { planItemChanges, ItemPlan, sameItemValue, ItemField } from './services/itemChanges';
+import { planItemChanges, ItemPlan, itemForInsert, ItemValues, DEFAULT_JOB_TYPES, JOB_TYPE_MAX } from './services/itemChanges';
 import { computeTotals, totalsFromSubtotal, resolveRate, roundMoney, areaLaborCost, DEFAULT_GST_PERCENTAGE, GST_START_UTC } from './services/totals';
 
 const app = express();
@@ -125,6 +125,57 @@ function parsePropertyAddress(raw: unknown): AddressResult {
   }
   return { ok: true, value: value === '' ? null : value };
 }
+
+// Job types: the list offered on the item forms, kept in company_settings.job_types (JSON).
+// Empty means the default list. Adding a type makes it available on every later estimate.
+async function readJobTypes(): Promise<string[]> {
+  const row = await db.get('SELECT job_types FROM company_settings ORDER BY id LIMIT 1');
+  if (row?.job_types) {
+    try {
+      const list = JSON.parse(row.job_types);
+      if (Array.isArray(list) && list.every((t) => typeof t === 'string')) return list;
+    } catch { /* fall back to the default list */ }
+  }
+  return [...DEFAULT_JOB_TYPES];
+}
+
+app.get('/api/job-types', async (req, res) => {
+  try {
+    res.json({ success: true, data: await readJobTypes() });
+  } catch (error) {
+    console.error('Error fetching job types:', error);
+    res.status(500).json({ success: false, error: 'Failed to fetch job types' });
+  }
+});
+
+app.post('/api/job-types', async (req, res) => {
+  try {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
+    if (!name) return res.status(400).json({ success: false, error: 'Job type name is required' });
+    if (name.length > JOB_TYPE_MAX) {
+      return res.status(400).json({ success: false, error: `Job type must be at most ${JOB_TYPE_MAX} characters` });
+    }
+    const list = await readJobTypes();
+    const existing = list.find((t) => t.toLowerCase() === name.toLowerCase());
+    if (existing) return res.json({ success: true, data: list, added: false, name: existing });
+    if (list.length >= 50) return res.status(400).json({ success: false, error: 'Too many job types (50 at most)' });
+    const next = [...list, name];
+    const row = await db.get('SELECT id FROM company_settings ORDER BY id LIMIT 1');
+    if (row) {
+      await db.run('UPDATE company_settings SET job_types = ? WHERE id = ?', [JSON.stringify(next), row.id]);
+    } else {
+      // No settings saved yet: start the row with blank company details (they are required columns)
+      await db.run(
+        "INSERT INTO company_settings (company_name, company_address, company_phone, company_email, job_types) VALUES ('', '', '', '', ?)",
+        [JSON.stringify(next)]
+      );
+    }
+    res.status(201).json({ success: true, data: next, added: true, name });
+  } catch (error) {
+    console.error('Error adding job type:', error);
+    res.status(500).json({ success: false, error: 'Failed to add job type' });
+  }
+});
 
 // Suggestions: property addresses already used on estimates, most recently used first
 app.get('/api/property-addresses', async (req, res) => {
@@ -390,7 +441,7 @@ app.post('/api/estimates', async (req, res) => {
     }
 
     // Validation
-    if (!client_id || !title || !project_areas || project_areas.length === 0) {
+    if (!client_id || !title || !Array.isArray(project_areas) || project_areas.length === 0) {
       return res.status(400).json({
         success: false,
         error: 'Missing required fields: client_id, title, project_areas'
@@ -406,12 +457,21 @@ app.post('/api/estimates', async (req, res) => {
       });
     }
 
+    // Job items: validate every one before anything is written (or a number is used up)
+    const newItems: ItemValues[] = [];
+    // A new estimate version copies its items, so untyped (pre-job-type) items may stay untyped
+    for (const [index, raw] of project_areas.entries()) {
+      const r = itemForInsert(raw, index, { allowUntyped: Boolean(parent_estimate_id) });
+      if (!r.ok) return res.status(400).json({ success: false, error: r.error });
+      newItems.push(r.values);
+    }
+
     // Generate estimate number
     const estimateNumber = await NumberService.getNextEstimateNumber();
 
     // Calculate totals (subtotal → markup → GST → total)
     const totals = computeTotals({
-      areas: project_areas,
+      areas: newItems as any[],
       markupPercentage: resolveRate(markup_percentage),
       gstPercentage: resolveRate(req.body.gst_percentage, DEFAULT_GST_PERCENTAGE)
     });
@@ -470,34 +530,13 @@ app.post('/api/estimates', async (req, res) => {
 
     const estimateId = result.id;
 
-    // Create project areas
-    for (const area of project_areas) {
-      await db.run(`
-        INSERT INTO project_areas (
-          estimate_id, area_name, area_type, surface_type, square_footage,
-          ceiling_height, prep_requirements, paint_type, paint_brand, paint_color,
-          finish_type, number_of_coats, labor_hours, labor_rate, labor_cost, material_cost, notes
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [
-        estimateId,
-        area.area_name,
-        area.area_type,
-        area.surface_type || null,
-        area.square_footage || null,
-        area.ceiling_height || null,
-        area.prep_requirements || null,
-        area.paint_type || null,
-        area.paint_brand || null,
-        area.paint_color || null,
-        area.finish_type || null,
-        area.number_of_coats || 2,
-        area.labor_hours || null,
-        area.labor_rate || null,
-        area.labor_cost || null,
-        area.material_cost || null,
-        area.notes || null
-      ]);
+    // Create job items (validated above): no painting values on non-Painting items
+    for (const item of newItems) {
+      const cols = Object.keys(item);
+      await db.run(
+        `INSERT INTO project_areas (estimate_id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`,
+        [estimateId, ...cols.map((c) => (item as any)[c])]
+      );
     }
 
     // Get the created estimate
@@ -1397,9 +1436,9 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
         INSERT INTO project_areas (
           invoice_id, area_name, area_type, surface_type, square_footage,
           ceiling_height, prep_requirements, paint_type, paint_brand, paint_color,
-          finish_type, number_of_coats, labor_cost, material_cost, notes
+          finish_type, number_of_coats, labor_cost, material_cost, notes, job_type
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         invoiceId,
         area.area_name,
@@ -1415,7 +1454,8 @@ app.post('/api/estimates/:id/convert', async (req, res) => {
         area.number_of_coats,
         areaLaborCost(area),
         area.material_cost,
-        area.notes
+        area.notes,
+        area.job_type ?? null // copied as is; an untyped item stays untyped
       ]);
     }
 
@@ -1608,21 +1648,22 @@ app.patch('/api/invoices/:id', async (req, res) => {
     // totals are recomputed from the areas as before.
     // Items count as changing only if one is really edited, added or removed (a save that sends
     // the items unchanged must not recompute totals, which would drop markup carried from the estimate)
-    const INVOICE_ITEM_FIELDS: ItemField[] = [
-      'area_name', 'area_type', 'surface_type', 'square_footage', 'ceiling_height',
-      'prep_requirements', 'paint_type', 'paint_brand', 'paint_color', 'finish_type',
-      'number_of_coats', 'labor_cost', 'material_cost', 'notes'
-    ];
-    const itemChanged = (sent: any, stored: any) =>
-      INVOICE_ITEM_FIELDS.some((field) => sent[field] !== undefined && !sameItemValue(field, stored[field], sent[field]));
-    let areasChanging = false;
-    if (Array.isArray(project_areas)) {
-      const storedItems = await db.all('SELECT * FROM project_areas WHERE invoice_id = ?', [id]);
-      const storedById = new Map(storedItems.map((a: any) => [a.id, a]));
-      const sentIds = new Set(project_areas.filter((a: any) => a && a.id).map((a: any) => a.id));
-      areasChanging = project_areas.some((a: any) => !a || !a.id || !storedById.has(a.id) || itemChanged(a, storedById.get(a.id)))
-        || storedItems.some((a: any) => !sentIds.has(a.id));
+    // Same rules as the estimate save (services/itemChanges.ts): in place by id, blanks stay blank,
+    // painting fields only on Painting items, everything validated before anything is written.
+    let invoiceItemPlan: ItemPlan | null = null;
+    let invoiceItemsBefore: any[] = [];
+    if (project_areas !== undefined) {
+      if (!Array.isArray(project_areas)) {
+        return res.status(400).json({ success: false, error: 'project_areas must be a list' });
+      }
+      invoiceItemsBefore = await db.all('SELECT * FROM project_areas WHERE invoice_id = ? ORDER BY id', [id]);
+      const planned = planItemChanges(invoiceItemsBefore, project_areas);
+      if (!planned.ok) {
+        return res.status(400).json({ success: false, error: planned.error });
+      }
+      if (planned.changed) invoiceItemPlan = planned.plan;
     }
+    const areasChanging = invoiceItemPlan !== null;
     const gstOnlyTotals = (rate: number) => (currentInvoice.subtotal_amount !== null && currentInvoice.subtotal_amount !== undefined && currentInvoice.subtotal_amount !== '')
       ? totalsFromSubtotal(Number(currentInvoice.subtotal_amount), rate)
       : null;
@@ -1707,85 +1748,39 @@ app.patch('/api/invoices/:id', async (req, res) => {
       values.push(newGstPercentage);
     }
 
-    // Handle project areas updates (only when an item is really edited, added or removed)
-    if (areasChanging && Array.isArray(project_areas)) {
-      // Get current project areas
-      const currentAreas = await db.all('SELECT * FROM project_areas WHERE invoice_id = ? ORDER BY id', [id]);
-
-      // Track which areas were updated, added, or removed
-      const currentAreaIds = new Set(currentAreas.map(a => a.id));
-      const newAreaIds = new Set(project_areas.filter(a => a.id).map(a => a.id));
-
-      for (const area of project_areas) {
-        if (area.id) {
-          // Update existing area
-          const currentArea = currentAreas.find(a => a.id === area.id);
-          if (currentArea) {
-            // Check if anything changed
-            const fieldsToCheck = [
-              'area_name', 'area_type', 'surface_type', 'square_footage', 'ceiling_height',
-              'prep_requirements', 'paint_type', 'paint_brand', 'paint_color', 'finish_type',
-              'number_of_coats', 'labor_cost', 'material_cost', 'notes'
-            ];
-            const hasChanges = itemChanged(area, currentArea);
-
-            if (hasChanges) {
-              // Log the change
-              await db.run(`
-                INSERT INTO invoice_change_log (invoice_id, change_type, project_area_id, project_area_name, change_description)
-                VALUES (?, 'project_area_updated', ?, ?, ?)
-              `, [
-                id,
-                area.id,
-                area.area_name,
-                `Updated project area "${area.area_name}"`
-              ]);
-
-              // Update the area
-              await db.run(`
-                UPDATE project_areas
-                SET area_name = ?, area_type = ?, surface_type = ?, square_footage = ?, ceiling_height = ?,
-                    prep_requirements = ?, paint_type = ?, paint_brand = ?, paint_color = ?, finish_type = ?,
-                    number_of_coats = ?, labor_cost = ?, material_cost = ?, notes = ?
-                WHERE id = ?
-              `, [
-                area.area_name, area.area_type, area.surface_type, area.square_footage, area.ceiling_height,
-                area.prep_requirements, area.paint_type, area.paint_brand, area.paint_color, area.finish_type,
-                area.number_of_coats, area.labor_cost, area.material_cost, area.notes, area.id
-              ]);
-            }
-          }
-        } else {
-          // Add new area
-          await db.run(`
-            INSERT INTO invoice_change_log (invoice_id, change_type, project_area_name, change_description)
-            VALUES (?, 'project_area_added', ?, ?)
-          `, [id, area.area_name, `Added project area "${area.area_name}"`]);
-
-          const result = await db.run(`
-            INSERT INTO project_areas (
-              invoice_id, area_name, area_type, surface_type, square_footage, ceiling_height,
-              prep_requirements, paint_type, paint_brand, paint_color, finish_type, number_of_coats,
-              labor_cost, material_cost, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `, [
-            id, area.area_name, area.area_type, area.surface_type, area.square_footage, area.ceiling_height,
-            area.prep_requirements, area.paint_type, area.paint_brand, area.paint_color, area.finish_type,
-            area.number_of_coats, area.labor_cost, area.material_cost, area.notes
-          ]);
-        }
+    // Items: apply the planned in-place changes, each logged in the invoice change log
+    if (invoiceItemPlan) {
+      const before = new Map(invoiceItemsBefore.map((a: any) => [a.id, a]));
+      for (const { id: itemId, set } of invoiceItemPlan.updates) {
+        const cols = Object.keys(set);
+        const name = (set.area_name ?? before.get(itemId)?.area_name) as string;
+        await db.run(`
+          INSERT INTO invoice_change_log (invoice_id, change_type, project_area_id, project_area_name, change_description)
+          VALUES (?, 'project_area_updated', ?, ?, ?)
+        `, [id, itemId, name, `Updated item "${name}"`]);
+        await db.run(
+          `UPDATE project_areas SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ? AND invoice_id = ?`,
+          [...cols.map((c) => (set as any)[c]), itemId, id]
+        );
       }
-
-      // Remove areas that are no longer in the list
-      for (const currentArea of currentAreas) {
-        if (!newAreaIds.has(currentArea.id)) {
-          await db.run(`
-            INSERT INTO invoice_change_log (invoice_id, change_type, project_area_id, project_area_name, change_description)
-            VALUES (?, 'project_area_removed', ?, ?, ?)
-          `, [id, currentArea.id, currentArea.area_name, `Removed project area "${currentArea.area_name}"`]);
-
-          await db.run('DELETE FROM project_areas WHERE id = ?', [currentArea.id]);
-        }
+      for (const item of invoiceItemPlan.inserts) {
+        const cols = Object.keys(item);
+        await db.run(`
+          INSERT INTO invoice_change_log (invoice_id, change_type, project_area_name, change_description)
+          VALUES (?, 'project_area_added', ?, ?)
+        `, [id, item.area_name, `Added item "${item.area_name}"`]);
+        await db.run(
+          `INSERT INTO project_areas (invoice_id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`,
+          [id, ...cols.map((c) => (item as any)[c])]
+        );
+      }
+      for (const itemId of invoiceItemPlan.deletes) {
+        const name = before.get(itemId)?.area_name;
+        await db.run(`
+          INSERT INTO invoice_change_log (invoice_id, change_type, project_area_id, project_area_name, change_description)
+          VALUES (?, 'project_area_removed', ?, ?, ?)
+        `, [id, itemId, name, `Removed item "${name}"`]);
+        await db.run('DELETE FROM project_areas WHERE id = ? AND invoice_id = ?', [itemId, id]);
       }
     }
 

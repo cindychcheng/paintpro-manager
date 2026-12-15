@@ -19,22 +19,27 @@ export interface Client {
   notes?: string;
 }
 
+// A job item (stored in project_areas). area_name is the item's description.
+// The painting fields apply only when job_type is 'Painting'; other types leave them blank.
 export interface ProjectArea {
   id?: number;
   area_name: string;
-  area_type: 'indoor' | 'outdoor';
-  surface_type: string;
-  square_footage?: number;
-  ceiling_height?: number;
-  prep_requirements: string;
-  paint_type: string;
-  paint_brand: string;
-  paint_color: string;
-  finish_type: string;
-  number_of_coats: number;
-  labor_cost: number;
-  material_cost: number;
-  notes?: string;
+  job_type?: string | null; // empty on items from before job types
+  area_type?: 'indoor' | 'outdoor' | null;
+  surface_type?: string | null;
+  square_footage?: number | null;
+  ceiling_height?: number | null;
+  prep_requirements?: string | null;
+  paint_type?: string | null;
+  paint_brand?: string | null;
+  paint_color?: string | null;
+  finish_type?: string | null;
+  number_of_coats?: number | null;
+  labor_hours?: number | null;
+  labor_rate?: number | null;
+  labor_cost?: number | null;
+  material_cost?: number | null;
+  notes?: string | null;
 }
 
 export interface Estimate {

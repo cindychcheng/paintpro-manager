@@ -1,28 +1,13 @@
 import React, { useState } from 'react';
+import JobItemEditor, { newJobItem, PAINTING } from './JobItemEditor';
+import { useJobTypes } from '../hooks/useJobTypes';
 import PropertyAddressInput from './PropertyAddressInput';
 import { Save, Plus, Trash2, ArrowLeft, AlertCircle } from 'lucide-react';
 import { useClients } from '../hooks/useClients';
 import { useEstimates } from '../hooks/useEstimates';
-import { CreateEstimateRequest } from '../services/api';
+import { CreateEstimateRequest, ProjectArea } from '../services/api';
 import { computeTotals, DEFAULT_GST_PERCENTAGE } from '../utils/totals';
 
-interface ProjectArea {
-  id?: number;
-  area_name: string;
-  area_type: 'indoor' | 'outdoor';
-  surface_type: string;
-  square_footage?: number;
-  ceiling_height?: number;
-  prep_requirements: string;
-  paint_type: string;
-  paint_brand: string;
-  paint_color: string;
-  finish_type: string;
-  number_of_coats: number;
-  labor_cost: number;
-  material_cost: number;
-  notes?: string;
-}
 
 interface EstimateFormProps {
   onSave: () => void; // Called on successful save
@@ -40,25 +25,16 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
     gst_percentage: initialData?.gst_percentage ?? DEFAULT_GST_PERCENTAGE,
     terms_and_notes: initialData?.terms_and_notes || '',
     property_address: initialData?.property_address || '',
-    project_areas: initialData?.project_areas || [{
-      area_name: '',
-      area_type: 'indoor',
-      surface_type: 'drywall',
-      square_footage: undefined,
-      ceiling_height: 8,
-      prep_requirements: '',
-      paint_type: 'Latex',
-      paint_brand: 'Benjamin Moore',
-      paint_color: '',
-      finish_type: 'Eggshell',
-      number_of_coats: 2,
-      labor_cost: 0,
-      material_cost: 0,
-      notes: ''
-    }]
+    project_areas: initialData?.project_areas || [newJobItem(null)]
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { jobTypes, addJobType } = useJobTypes();
+  const updateItem = (index: number, changes: Partial<ProjectArea>) =>
+    setFormData(prev => ({
+      ...prev,
+      project_areas: prev.project_areas.map((a, i) => (i === index ? { ...a, ...changes } : a)) as typeof prev.project_areas
+    }));
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Get real clients from API
@@ -68,25 +44,10 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
   const { createEstimate } = useEstimates();
 
   const addProjectArea = () => {
-    setFormData(prev => ({
-      ...prev,
-      project_areas: [...prev.project_areas, {
-        area_name: '',
-        area_type: 'indoor',
-        surface_type: 'drywall',
-        square_footage: 0,
-        ceiling_height: 8,
-        prep_requirements: '',
-        paint_type: 'Latex',
-        paint_brand: 'Benjamin Moore',
-        paint_color: '',
-        finish_type: 'Eggshell',
-        number_of_coats: 2,
-        labor_cost: 0,
-        material_cost: 0,
-        notes: ''
-      }]
-    }));
+    setFormData(prev => {
+      const last = prev.project_areas[prev.project_areas.length - 1] as ProjectArea | undefined;
+      return { ...prev, project_areas: [...prev.project_areas, newJobItem(last?.job_type || null)] };
+    });
   };
 
   const removeProjectArea = (index: number) => {
@@ -98,14 +59,6 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
     }
   };
 
-  const updateProjectArea = (index: number, field: keyof ProjectArea, value: any) => {
-    setFormData(prev => ({
-      ...prev,
-      project_areas: prev.project_areas.map((area, i) => 
-        i === index ? { ...area, [field]: value } : area
-      )
-    }));
-  };
 
   const calculateTotals = () => {
     const totals = computeTotals({
@@ -130,10 +83,14 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
     const newErrors: Record<string, string> = {};
     if (!formData.client_id) newErrors.client_id = 'Please select a client';
     if (!formData.title.trim()) newErrors.title = 'Title is required';
-    if (formData.project_areas.length === 0) newErrors.areas = 'At least one project area is required';
+    if (formData.project_areas.length === 0) newErrors.areas = 'At least one job item is required';
     
     formData.project_areas.forEach((area, index) => {
-      if (!area.area_name.trim()) newErrors[`area_${index}_name`] = 'Area name is required';
+      if (!area.area_name.trim()) newErrors[`area_${index}_name`] = 'Description is required';
+      // New items need a job type (items copied into a new version keep their source's, even if empty)
+      if (!(area as any).id && !(area as any).job_type && !(area as any).from_previous_version) {
+        newErrors[`area_${index}_type`] = 'Choose a job type';
+      }
       // Square footage is now optional
     });
 
@@ -282,156 +239,33 @@ const EstimateForm: React.FC<EstimateFormProps> = ({ onSave, onCancel, initialDa
           </div>
         </div>
 
-        {/* Project Areas - Mobile Optimized */}
+        {/* Job items */}
         <div className="bg-white rounded-lg shadow p-4 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4 sm:mb-6">
-            <h3 className="text-lg font-semibold text-gray-900">Project Areas</h3>
+            <h3 className="text-lg font-semibold text-gray-900">Job items</h3>
             <button
               type="button"
               onClick={addProjectArea}
               className="w-full sm:w-auto bg-blue-500 text-white px-4 py-3 sm:py-2 rounded-lg hover:bg-blue-600 transition-colors flex items-center justify-center gap-2"
             >
               <Plus size={16} />
-              Add Area
+              Add item
             </button>
           </div>
-
+          {errors.areas && <p className="text-red-500 text-sm mb-4">{errors.areas}</p>}
           <div className="space-y-4 sm:space-y-6">
             {formData.project_areas.map((area, index) => (
-              <div key={index} className="border border-gray-200 rounded-lg p-4">
-                <div className="flex items-center justify-between mb-4">
-                  <h4 className="font-medium text-gray-900">Area {index + 1}</h4>
-                  {formData.project_areas.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeProjectArea(index)}
-                      className="text-red-600 hover:text-red-800 p-2 -mr-2"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Mobile: Single column, Tablet+: Multiple columns */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  <div className="sm:col-span-2 lg:col-span-1">
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Area Name *
-                    </label>
-                    <input
-                      type="text"
-                      value={area.area_name}
-                      onChange={(e) => updateProjectArea(index, 'area_name', e.target.value)}
-                      className={`w-full border rounded-lg px-4 py-3 sm:py-2 text-base sm:text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-                        errors[`area_${index}_name`] ? 'border-red-300' : 'border-gray-300'
-                      }`}
-                      placeholder="Living Room"
-                    />
-                    {errors[`area_${index}_name`] && <p className="text-red-500 text-sm mt-1">{errors[`area_${index}_name`]}</p>}
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Type
-                    </label>
-                    <select
-                      value={area.area_type}
-                      onChange={(e) => updateProjectArea(index, 'area_type', e.target.value)}
-                      className="w-full border border-gray-300 rounded-lg px-4 py-3 sm:py-2 text-base sm:text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                    >
-                      <option value="indoor">Indoor</option>
-                      <option value="outdoor">Outdoor</option>
-                    </select>
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Surface Type
-                    </label>
-                    <select
-                      value={area.surface_type}
-                      onChange={(e) => updateProjectArea(index, 'surface_type', e.target.value)}
-                      className="w-full border border-gray-300 rounded-lg px-4 py-3 sm:py-2 text-base sm:text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                    >
-                      <option value="drywall">Drywall</option>
-                      <option value="wood">Wood</option>
-                      <option value="brick">Brick</option>
-                      <option value="stucco">Stucco</option>
-                      <option value="metal">Metal</option>
-                    </select>
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Square Footage
-                    </label>
-                    <input
-                      type="number"
-                      value={area.square_footage || ''}
-                      onChange={(e) => updateProjectArea(index, 'square_footage', e.target.value ? parseFloat(e.target.value) : undefined)}
-                      className={`w-full border rounded-lg px-4 py-3 sm:py-2 text-base sm:text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-                        errors[`area_${index}_sqft`] ? 'border-red-300' : 'border-gray-300'
-                      }`}
-                      min="0"
-                      step="0.1"
-                      inputMode="decimal"
-                      placeholder="0"
-                    />
-                    {errors[`area_${index}_sqft`] && <p className="text-red-500 text-sm mt-1">{errors[`area_${index}_sqft`]}</p>}
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Paint Brand
-                    </label>
-                    <input
-                      type="text"
-                      value={area.paint_brand}
-                      onChange={(e) => updateProjectArea(index, 'paint_brand', e.target.value)}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Paint Color
-                    </label>
-                    <input
-                      type="text"
-                      value={area.paint_color}
-                      onChange={(e) => updateProjectArea(index, 'paint_color', e.target.value)}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Labor Cost ($)
-                    </label>
-                    <input
-                      type="number"
-                      value={area.labor_cost || 0}
-                      onChange={(e) => updateProjectArea(index, 'labor_cost', parseFloat(e.target.value) || 0)}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                      min="0"
-                      step="0.01"
-                      placeholder="Enter labor cost"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Material Cost ($)
-                    </label>
-                    <input
-                      type="number"
-                      value={area.material_cost}
-                      onChange={(e) => updateProjectArea(index, 'material_cost', parseFloat(e.target.value) || 0)}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                      min="0"
-                      step="0.01"
-                    />
-                  </div>
-                </div>
-              </div>
+              <JobItemEditor
+                key={(area as any).id ?? `new-${index}`}
+                item={area as ProjectArea}
+                index={index}
+                jobTypes={jobTypes}
+                onAddJobType={addJobType}
+                onChange={(changes) => updateItem(index, changes)}
+                onRemove={formData.project_areas.length > 1 ? () => removeProjectArea(index) : undefined}
+                nameError={errors[`area_${index}_name`]}
+                typeError={errors[`area_${index}_type`]}
+              />
             ))}
           </div>
         </div>

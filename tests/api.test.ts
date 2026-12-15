@@ -26,6 +26,7 @@ async function api(method: string, path: string, body?: unknown): Promise<any> {
 
 const area = (labor_cost: number, material_cost: number) => ({
   area_name: 'Living room',
+  job_type: 'Painting',
   area_type: 'indoor',
   labor_cost,
   material_cost

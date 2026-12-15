@@ -43,8 +43,8 @@ async function estimateWithBlanks() {
   const est = await ok('POST', '/api/estimates', {
     client_id: clientId, title: 'Blanks', markup_percentage: 10,
     project_areas: [
-      { area_name: 'Hall', area_type: 'indoor', labor_cost: 300, material_cost: 40 },
-      { area_name: 'Deck', area_type: 'outdoor', labor_hours: 4, labor_rate: 50 }
+      { area_name: 'Hall', job_type: 'Painting', area_type: 'indoor', labor_cost: 300, material_cost: 40 },
+      { area_name: 'Deck', job_type: 'Painting', area_type: 'outdoor', labor_hours: 4, labor_rate: 50 }
     ]
   });
   return est.id as number;
@@ -101,10 +101,10 @@ test('editing one item writes only that field; ids stay stable; totals are recom
 test('no painting or pricing defaults are filled in: blanks stay blank, an unpriced item is not priced at 45/hour', async () => {
   const est = await ok('POST', '/api/estimates', {
     client_id: clientId, title: 'Unpriced', markup_percentage: 0,
-    project_areas: [{ area_name: 'Walls', area_type: 'indoor', labor_cost: 100 }]
+    project_areas: [{ area_name: 'Walls', job_type: 'Painting', area_type: 'indoor', labor_cost: 100 }]
   });
   const e = await ok('GET', `/api/estimates/${est.id}`);
-  const items = [...e.project_areas, { area_name: 'Extra hours, rate not set yet', labor_hours: 3 }];
+  const items = [...e.project_areas, { area_name: 'Extra hours, rate not set yet', job_type: 'Painting', labor_hours: 3 }];
   const updated = await ok('PATCH', `/api/estimates/${est.id}`, { title: e.title, project_areas: items });
   const [, added] = await itemsOf(est.id);
   for (const field of ['paint_brand', 'paint_type', 'finish_type', 'surface_type', 'labor_rate', 'material_cost', 'square_footage', 'ceiling_height']) {
@@ -118,7 +118,7 @@ test('adding and removing items inserts or deletes only those; the rest keep the
   const [hall, deck] = await itemsOf(id);
   const e = await ok('GET', `/api/estimates/${id}`);
   const keepHall = e.project_areas.filter((a: any) => a.id === hall.id);
-  await ok('PATCH', `/api/estimates/${id}`, { title: e.title, project_areas: [...keepHall, { area_name: 'Garage', material_cost: 10 }] });
+  await ok('PATCH', `/api/estimates/${id}`, { title: e.title, project_areas: [...keepHall, { area_name: 'Garage', job_type: 'Repair', material_cost: 10 }] });
   const after = await itemsOf(id);
   assert.equal(after.length, 2);
   assert.deepEqual(after[0], hall, 'kept item identical');
@@ -136,7 +136,7 @@ test('a refused save changes nothing (item from another estimate, bad type, miss
   for (const bad of [
     [...e.project_areas, { ...foreign }],
     [{ ...e.project_areas[0], area_type: 'basement' }, e.project_areas[1]],
-    [...e.project_areas, { area_name: '  ' }]
+    [...e.project_areas, { area_name: '  ', job_type: 'Repair' }]
   ]) {
     const res = await call('PATCH', `/api/estimates/${id}`, { title: 'Changed title', project_areas: bad });
     assert.equal(res.status, 400, JSON.stringify(res.json));

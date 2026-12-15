@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import JobItemsView from './JobItemsView';
 import { ArrowLeft, MapPin, Clock, DollarSign, FileText, User, Download, Edit, Copy, GitBranch, History } from 'lucide-react';
 import { useEstimate, useEstimates } from '../hooks/useEstimates';
 import { generateEstimatePDF } from '../utils/pdfGenerator';
@@ -94,6 +95,7 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
       property_address: estimate.property_address,
       project_areas: estimate.project_areas?.map(area => ({
         area_name: area.area_name,
+        job_type: area.job_type,
         area_type: area.area_type,
         surface_type: area.surface_type,
         square_footage: area.square_footage,
@@ -104,9 +106,12 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
         paint_color: area.paint_color,
         finish_type: area.finish_type,
         number_of_coats: area.number_of_coats,
+        labor_hours: area.labor_hours,
+        labor_rate: area.labor_rate,
         labor_cost: area.labor_cost,
         material_cost: area.material_cost,
-        notes: area.notes
+        notes: area.notes,
+        from_previous_version: true // keeps its type, even if empty (not sent to the server's columns)
       })) || []
     };
 
@@ -209,6 +214,7 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
       revision_number: estimate.revision_number + 1,
       project_areas: estimate.project_areas?.map(area => ({
         area_name: area.area_name,
+        job_type: area.job_type,
         area_type: area.area_type,
         surface_type: area.surface_type,
         square_footage: area.square_footage,
@@ -219,9 +225,12 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
         paint_color: area.paint_color,
         finish_type: area.finish_type,
         number_of_coats: area.number_of_coats,
+        labor_hours: area.labor_hours,
+        labor_rate: area.labor_rate,
         labor_cost: area.labor_cost,
         material_cost: area.material_cost,
-        notes: area.notes
+        notes: area.notes,
+        from_previous_version: true // keeps its type, even if empty (not sent to the server's columns)
       })) || []
     };
 
@@ -428,73 +437,8 @@ const EstimateDetail: React.FC<EstimateDetailProps> = ({ estimateId, onBack, ini
           </div>
         </div>
 
-        {/* Project Areas */}
-        {estimate.project_areas && estimate.project_areas.length > 0 && (
-          <div className="px-6 py-4">
-            <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center gap-2">
-              <MapPin className="text-blue-600" size={20} />
-              Project Areas
-            </h3>
-            <div className="space-y-4">
-              {estimate.project_areas.map((area, index) => (
-                <div key={index} className="bg-gray-50 rounded-lg p-4">
-                  <div className="flex justify-between items-start mb-3">
-                    <h4 className="font-semibold text-gray-900">{area.area_name}</h4>
-                    <span className={`px-2 py-1 text-xs font-medium rounded ${
-                      area.area_type === 'indoor' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800'
-                    }`}>
-                      {area.area_type}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                    <div>
-                      <span className="text-gray-500">Surface:</span>
-                      <div className="font-medium">{area.surface_type || 'N/A'}</div>
-                    </div>
-                    <div>
-                      <span className="text-gray-500">Size:</span>
-                      <div className="font-medium">{area.square_footage ? `${area.square_footage} sq ft` : 'N/A'}</div>
-                    </div>
-                    <div>
-                      <span className="text-gray-500">Labor Cost:</span>
-                      <div className="font-medium">{formatCurrency(area.labor_cost)}</div>
-                    </div>
-                    <div>
-                      <span className="text-gray-500">Material Cost:</span>
-                      <div className="font-medium">{formatCurrency(area.material_cost)}</div>
-                    </div>
-                  </div>
-                  {area.paint_type && (
-                    <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                      <div>
-                        <span className="text-gray-500">Paint Type:</span>
-                        <div className="font-medium">{area.paint_type}</div>
-                      </div>
-                      <div>
-                        <span className="text-gray-500">Brand:</span>
-                        <div className="font-medium">{area.paint_brand || 'N/A'}</div>
-                      </div>
-                      <div>
-                        <span className="text-gray-500">Color:</span>
-                        <div className="font-medium">{area.paint_color || 'N/A'}</div>
-                      </div>
-                      <div>
-                        <span className="text-gray-500">Coats:</span>
-                        <div className="font-medium">{area.number_of_coats || 2}</div>
-                      </div>
-                    </div>
-                  )}
-                  {area.notes && (
-                    <div className="mt-3">
-                      <span className="text-gray-500 text-sm">Notes:</span>
-                      <div className="text-gray-900 text-sm mt-1">{area.notes}</div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* Job items */}
+        <JobItemsView items={estimate.project_areas} />
       </div>
 
       {/* Version Control Modals */}

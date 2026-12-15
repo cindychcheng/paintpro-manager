@@ -227,7 +227,7 @@ const EstimateRevisionForm: React.FC<EstimateRevisionFormProps> = ({
           {/* Project Areas - Detailed Cost Editing */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-3">
-              Project Area Cost Adjustments
+              Job Item Cost Adjustments
             </label>
             {formData.project_areas && formData.project_areas.length > 0 ? (
               <div className="space-y-4 max-h-96 overflow-y-auto">

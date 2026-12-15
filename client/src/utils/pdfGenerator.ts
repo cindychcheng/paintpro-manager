@@ -262,7 +262,7 @@ export const generateEstimatePDF = async (estimate: Estimate, options: PDFOption
       
       return [
         area.area_name,
-        area.area_type,
+        area.job_type || '', // blank for items from before job types
         laborAmount > 0 ? formatCurrency(laborAmount) : 'N/A',
         materialAmount > 0 ? formatCurrency(materialAmount) : 'N/A'
       ];
@@ -270,7 +270,7 @@ export const generateEstimatePDF = async (estimate: Estimate, options: PDFOption
     
     autoTable(doc, {
       startY: yPosition,
-      head: [['Area', 'Type', 'Labour Amount', 'Material Amount']],
+      head: [['Description', 'Job type', 'Labour', 'Materials']],
       body: tableData,
       theme: 'grid',
       headStyles: { fillColor: [37, 99, 235], textColor: 255, fontSize: 9 },
@@ -541,7 +541,7 @@ export const generateInvoicePDF = async (invoice: Invoice, options: PDFOptions =
       
       return [
         area.area_name,
-        area.area_type,
+        area.job_type || '', // blank for items from before job types
         laborAmount > 0 ? formatCurrency(laborAmount) : 'N/A',
         materialAmount > 0 ? formatCurrency(materialAmount) : 'N/A'
       ];
@@ -549,7 +549,7 @@ export const generateInvoicePDF = async (invoice: Invoice, options: PDFOptions =
     
     autoTable(doc, {
       startY: yPosition,
-      head: [['Area', 'Type', 'Labour Amount', 'Material Amount']],
+      head: [['Description', 'Job type', 'Labour', 'Materials']],
       body: tableData,
       theme: 'grid',
       headStyles: { fillColor: [37, 99, 235], textColor: 255, fontSize: 9 },
